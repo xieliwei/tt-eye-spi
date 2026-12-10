@@ -164,7 +164,7 @@ async def test_reset_defined(dut):
     assert (int(dut.uo_out.value) & 0x0E) == 0
 
     assert await spi_read(dut, 0x00) == 0xE1
-    assert await spi_read(dut, 0x01) == 0x04
+    assert await spi_read(dut, 0x01) == 0x05
     assert await spi_read(dut, 0x10) == 0x00
     assert await spi_read(dut, 0x02) == 0x00
     assert await spi_read(dut, 0x03) == MODE_A
@@ -554,3 +554,174 @@ async def test_prescale_div1_and_div16(dut):
     assert n16 == 4 * 16, f"/16 charge should be 64 clocks, saw {n16}"
     await wait_done(dut, max_cycles=20000)
     assert await spi_read(dut, 0x09) == 6
+
+
+@cocotb.test()
+async def test_prescale_256_and_1024(dut):
+    """/256 and /1024 set the charge width. The stored timeout stays in ticks."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=1, b=1)
+
+    async def one(div, oe_limit, busy_limit):
+        await spi_write(dut, 0x10, div)
+        await program(dut, MODE_A, charge=1, settle=1, timeout=1, rep_trip=0x11)
+        oe_mon = cocotb.start_soon(oe_high_clocks(dut, SENSE_A, limit=oe_limit))
+        busy_mon = cocotb.start_soon(busy_high_clocks(dut, limit=busy_limit))
+        await spi_write(dut, 0x02, 0x01)
+        oe_n = await oe_mon
+        busy_n = await busy_mon
+        count = await spi_read(dut, 0x09)
+        return oe_n, busy_n, count
+
+    oe256, busy256, count256 = await one(2, 4000, 20000)
+    dut._log.info(f"/256 OE={oe256} busy={busy256} count={count256}")
+    assert oe256 == 256, f"/256 charge should be 256 clocks, saw {oe256}"
+    assert count256 == 1
+    # charge + settle + two measure ticks, all /256, plus the two handshake clocks
+    assert 900 <= busy256 <= 1300, f"/256 run should be ~1026 clocks, saw {busy256}"
+
+    oe1024, busy1024, count1024 = await one(3, 8000, 20000)
+    dut._log.info(f"/1024 OE={oe1024} busy={busy1024} count={count1024}")
+    assert oe1024 == 1024, f"/1024 charge should be 1024 clocks, saw {oe1024}"
+    assert count1024 == 1
+    assert 3800 <= busy1024 <= 5300, f"/1024 run should be ~4100 clocks, saw {busy1024}"
+
+
+@cocotb.test()
+async def test_prescale_settle_and_timeout(dut):
+    """Settle and the decay count stretch with /16, not just the charge pulse."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=1, b=1)
+    await spi_write(dut, 0x10, 0x01)
+
+    async def busy_for(settle, timeout):
+        await program(dut, MODE_A, charge=1, settle=settle, timeout=timeout, rep_trip=0x11)
+        mon = cocotb.start_soon(busy_high_clocks(dut, limit=20000))
+        await spi_write(dut, 0x02, 0x01)
+        n = await mon
+        assert await spi_read(dut, 0x09) == timeout
+        return n
+
+    s2 = await busy_for(2, 4)
+    s10 = await busy_for(10, 4)
+    t12 = await busy_for(2, 12)
+    dut._log.info(f"/16 busy settle2={s2} settle10={s10} timeout12={t12}")
+    assert abs((s10 - s2) - 8 * 16) <= 4, f"settle did not scale by 16, delta={s10 - s2}"
+    assert abs((t12 - s2) - 8 * 16) <= 4, f"timeout did not scale by 16, delta={t12 - s2}"
+
+
+@cocotb.test()
+async def test_prescale_trip_persistence(dut):
+    """Trip persistence counts ticks. A pre-tripped pin at /16 still stores trip_n-1."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=0, b=0)
+    await spi_write(dut, 0x10, 0x01)
+
+    await program(dut, MODE_A, charge=2, settle=2, timeout=40, rep_trip=0x41)
+    mon = cocotb.start_soon(busy_high_clocks(dut, limit=20000))
+    await spi_write(dut, 0x02, 0x01)
+    n = await mon
+    count = await spi_read(dut, 0x09)
+    dut._log.info(f"/16 trip_n=4 count={count} busy={n}")
+    assert count == 3
+    # 2 charge + 2 settle + 4 measure ticks, times 16, plus handshake
+    assert n >= 120, f"trip window was not prescaled, busy={n}"
+    assert (await spi_read(dut, 0x08) & 0x04) == 0
+
+
+@cocotb.test()
+async def test_oe_only_while_charging(dut):
+    """Mode A drives SENSE_A for CHARGE clocks, then both sense OEs stay low."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=1, b=1)
+
+    await program(dut, MODE_A, charge=5, settle=3, timeout=8, rep_trip=0x11)
+    charge_n = 0
+    other_high = False
+    oe_after = False
+
+    async def watch():
+        nonlocal charge_n, other_high, oe_after
+        seen = False
+        released = False
+        for _ in range(400):
+            await RisingEdge(dut.clk)
+            oe = int(dut.uio_oe.value)
+            out = int(dut.uio_out.value)
+            a = (oe >> SENSE_A) & 1
+            b = (oe >> SENSE_B) & 1
+            if b:
+                other_high = True
+            if a:
+                seen = True
+                charge_n += 1
+                if ((out >> SENSE_A) & 1) != 1:
+                    oe_after = True
+            elif seen:
+                released = True
+                if a or b:
+                    oe_after = True
+            if released and ((int(dut.uo_out.value) >> 2) & 1):
+                return
+
+    mon = cocotb.start_soon(watch())
+    await spi_write(dut, 0x02, 0x01)
+    await mon
+    await wait_done(dut)
+    assert charge_n == 5, f"charge OE clocks={charge_n}"
+    assert not other_high
+    assert not oe_after
+    assert int(dut.uio_oe.value) == 0
+
+
+@cocotb.test()
+async def test_count_saturates_at_timeout(dut):
+    """TIMEOUT 255 stores 255, including the average of eight full-scale samples."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=1, b=1)
+
+    await program(dut, MODE_A, charge=1, settle=1, timeout=255, rep_trip=0x11)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut, max_cycles=2000)
+    assert await spi_read(dut, 0x09) == 255
+    assert (await spi_read(dut, 0x08) & 0x04) != 0
+
+    await spi_write(dut, 0x0F, 0x01)
+    await program(dut, MODE_A, charge=1, settle=1, timeout=255, rep_trip=0x18)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut, max_cycles=20000)
+    assert await spi_read(dut, 0x09) == 255
+
+
+@cocotb.test()
+async def test_diff_clamps(dut):
+    """Differences outside -128..127 clamp. 128 and 129 are the two edges that wrap would get wrong."""
+    start_clock(dut)
+    await reset_dut(dut)
+
+    # A times out at 128, B already tripped. Raw subtract is +128, which clamps to +127.
+    drive_sense(dut, a=1, b=0)
+    await program(dut, MODE_DIFF, charge=1, settle=1, timeout=128, rep_trip=0x11)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut, max_cycles=2000)
+    assert await spi_read(dut, 0x09) == 128
+    assert await spi_read(dut, 0x0A) == 0
+    assert await spi_read(dut, 0x0B) == 0x7F
+    assert await spi_read(dut, 0x0C) == 0x7F
+
+    # A already tripped, B times out at 129. Raw subtract is -129, which clamps to -128.
+    drive_sense(dut, a=0, b=1)
+    await program(dut, MODE_DIFF, charge=1, settle=1, timeout=129, rep_trip=0x11)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut, max_cycles=2000)
+    assert await spi_read(dut, 0x09) == 0
+    assert await spi_read(dut, 0x0A) == 129
+    assert await spi_read(dut, 0x0B) == 0x80
+    assert await spi_read(dut, 0x0C) == 0x80
+    assert await spi_read(dut, 0x0D) == 0x80
+    assert await spi_read(dut, 0x0E) == 0x7F

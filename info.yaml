@@ -5,7 +5,7 @@ project:
   discord:      ""
   description:  "1x1 dual-pad charge-HiZ light sensor, SPI timing and average knobs"
   language:     "Verilog"
-  # Demoboard-friendly default; design is synchronous. LibreLane uses CLOCK_PERIOD 20 ns.
+  # Demoboard clock. LibreLane CLOCK_PERIOD in src/config.json is 100 ns.
   clock_hz:     10000000
 
   tiles: "1x1"

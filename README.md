@@ -10,12 +10,12 @@ Top module: `tt_um_eye_spi`
 
 1. Drive sense pad **high** (or low) for a programmable charge time.
 2. Switch the pad to **Hi-Z** (`uio_oe=0`).
-3. Wait out settle, then count clocks until the CMOS input trips (or timeout).
+3. Wait out settle, then count prescaled ticks until the synced pin trips (or timeout).
 4. More photocurrent → faster decay → **smaller** count (with charge-high).
 
-Two pads (`SENSE_A` / `SENSE_B`) support A only, B only, A then B, signed A−B, and an interleaved repeat of A then B. Charge, settle, timeout, and the decay count share one prescaler (`0x10[1:0]`): `0` /1, `1` /16, `2` /256, `3` /1024. Default is /1, so a full-scale 8-bit count is 255 ticks, 25.5 µs at 10 MHz. /16 is 408 µs, /256 is 6.528 ms, /1024 is 26.112 ms. SPI stays on `clk`. Repeats are clamped to 1/2/4/8 and averaged by a right shift. Trip count is how many ticks in a row the pin must sit past the threshold.
+Two pads (`SENSE_A` / `SENSE_B`) support A only, B only, A then B, signed A−B, and an interleaved repeat of A then B. Charge, settle, timeout, trip persistence, and the decay count share one prescaler (`0x10[1:0]`): `0` /1, `1` /16, `2` /256, `3` /1024. Default is /1, so a full-scale 8-bit count is 255 ticks, 25.5 µs at 10 MHz. /16 is 408 µs, /256 is 6.528 ms, /1024 is 26.112 ms. The count stops at TIMEOUT and does not wrap. A reading equal to TIMEOUT means the pin never tripped. SPI stays on `clk`. Repeats are clamped to 1/2/4/8 and averaged by a right shift. Trip count is how many ticks in a row the pin must sit past the threshold.
 
-The fixed-point ratio divider is not in this build. Next to settle, repeats, and min/max it used up the routing margin. A write of mode `4` measures A only.
+The fixed-point ratio divider is not in this build. Next to settle, repeats, and min/max it used up the routing margin. A write of mode `4` measures A only and clears COUNT_B. It does not return a ratio.
 
 The eye on the die is decorative Metal4, not a photodiode. The arrow points at the sense pads.
 
@@ -48,7 +48,7 @@ If a pull or neighbour still fights the measurement: **physical-mod fallback** �
 | Addr | R/W | Name |
 |------|-----|------|
 | `0x00` | R | ID (`0xE1`) |
-| `0x01` | R | VERSION (`0x04`) |
+| `0x01` | R | VERSION (`0x05`) |
 | `0x02` | R/W | CTRL write: bit0 start, bit1 continuous, bit2 abort. Readback is bit1 only |
 | `0x03` | R/W | MODE[2:0], EN_A (bit3), EN_B (bit4), CHARGE_HIGH (bit6) |
 | `0x04` | R/W | CHARGE cycles (`0` means 1) |
@@ -59,7 +59,7 @@ If a pull or neighbour still fights the measurement: **physical-mod fallback** �
 | `0x09` | R | COUNT_A (shift-average) |
 | `0x0A` | R | COUNT_B (shift-average) |
 | `0x0B` | R | RESULT, captured when DONE rises |
-| `0x0C` | R | RESULT_S, signed COUNT_A − COUNT_B |
+| `0x0C` | R | RESULT_S, signed COUNT_A − COUNT_B, clamped to -128..+127 |
 | `0x0D` | R | STICKY_MIN |
 | `0x0E` | R | STICKY_MAX |
 | `0x0F` | W | bit0 clears timeout sticky and min/max |
@@ -67,9 +67,9 @@ If a pull or neighbour still fights the measurement: **physical-mod fallback** �
 
 Modes: `0` A, `1` B, `2` A then B (RESULT = A), `3` signed A−B, `5` interleave (same A-then-B sequence as mode 2, both enables respected). Mode `4` is reserved and measures A only. A disabled pin is skipped; if the mode has nothing left to measure, the run publishes zeros and does not move min/max.
 
-Every write to CTRL stores CONTINUOUS from bit1, including a start or abort. Abort wins over start in the same byte and releases the pad. Sticky compare is signed in mode 3 and unsigned otherwise — clear it when you change mode. Write the timing registers while idle. RESULT in diff mode is 8-bit two's complement; COUNT_A and COUNT_B still hold the magnitudes.
+Every write to CTRL stores CONTINUOUS from bit1, including a start or abort. Abort wins over start in the same byte and releases the pad. Sticky compare is signed in mode 3 and unsigned otherwise — clear it when you change mode. Write the timing registers while idle. Diff-mode RESULT and RESULT_S clamp at -128 and +127. COUNT_A and COUNT_B still hold the magnitudes, so a 200-count gap reads as the rail. On a timeout the count equals the TIMEOUT register.
 
-`clock_hz` in `info.yaml` is **10_000_000** (demoboard docs). Hardening still uses `src/config.json` (`CLOCK_PERIOD` 20 ns).
+`clock_hz` in `info.yaml` is 10000000. `src/config.json` sets `CLOCK_PERIOD` to 100 ns. On that build, setup slack at ss/125 °C, 3.0 V is 51.1 ns and hold slack at ff/−40 °C, 3.6 V is 0.15 ns.
 
 ## Repo layout
 
@@ -95,9 +95,9 @@ make -B SIM=icarus
 
 ## Status
 
-**Implemented:** dual-sense charge→Hi-Z, programmable settle/charge/timeout, trip persistence, 1/2/4/8 repeats with a shift average, modes A / B / A-then-B / signed subtract / interleave, sticky min/max, continuous and abort, per-pin enables, charge polarity, async `rst_n`. Counters stay 8-bit so one tile can place.
+**Implemented:** dual-sense charge→Hi-Z, programmable settle/charge/timeout, trip persistence, 1/2/4/8 repeats with a shift average, modes A / B / A-then-B / clamped signed subtract / interleave, sticky min/max, continuous and abort, per-pin enables, charge polarity, prescaler, async `rst_n`. Counters stay 8-bit so one tile can place.
 
-Left out: the ratio divider (`(A<<4)/B`). Next to the other knobs it didn't leave routing room. Mode 4 reads back but measures A only.
+Left out: the ratio divider (`(A<<4)/B`). Next to the other knobs it didn't leave routing room. Mode 4 reads back, measures A only, and clears COUNT_B.
 
 **TODO:**
 

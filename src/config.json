@@ -16,7 +16,7 @@
   "PL_TARGET_DENSITY_PCT": 70,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
-  "//": "Demoboard clock is 10 MHz. A 20 ns constraint missed the slow corner.",
+  "//": "Demoboard clock is 10 MHz. The signed-off period is 100 ns.",
   "CLOCK_PERIOD": 100,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",

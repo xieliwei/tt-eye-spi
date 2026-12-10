@@ -19,7 +19,7 @@
  *
  * Registers (all 8-bit):
  *   0x00 R  ID 0xE1
- *   0x01 R  VERSION 0x04
+ *   0x01 R  VERSION 0x05
  *   0x02 RW CTRL  W: bit0 start, bit1 continuous, bit2 abort
  *                 R: bit1 continuous (start/abort are pulses)
  *   0x03 RW mode[2:0], EN_A bit3, EN_B bit4, CHARGE_HIGH bit6
@@ -28,8 +28,8 @@
  *   0x06 RW TIMEOUT  (0 means 1)
  *   0x07 RW repeats[3:0] (used as 1/2/4/8), trip_n[7:4] (0 means 1)
  *   0x10 RW PRE[1:0]  0=/1, 1=/16, 2=/256, 3=/1024. Default /1.
- *                 Scales charge, settle, timeout, and the decay count.
- *                 SPI stays on clk.
+ *                 Scales charge, settle, timeout, trip persistence,
+ *                 and the decay count. SPI stays on clk.
  *   0x08 R  STATUS busy, done, timeout_sticky, sticky_valid
  *   0x09 R  COUNT_A  shift-average of the A samples
  *   0x0A R  COUNT_B
@@ -45,6 +45,9 @@
  * mode 4 behaves as A-only. Interleave uses the same A-then-B repeat
  * sequence as mode 2 (both enables respected).
  * Sticky compare is signed in mode 3, unsigned otherwise.
+ * The decay count stops at TIMEOUT (1..255) and does not wrap.
+ * Signed A-B clamps at -128 and +127. A wider gap reads as that rail,
+ * so 0-200 is -128 rather than a wrapped +56.
  * A CTRL write stores CONTINUOUS from bit1 even when also starting.
  */
 
@@ -70,7 +73,7 @@ module tt_um_eye_spi (
   localparam SENSE_B = 7;
 
   localparam [7:0] REG_ID      = 8'hE1;
-  localparam [7:0] REG_VERSION = 8'h04;
+  localparam [7:0] REG_VERSION = 8'h05;
 
   localparam [2:0] MODE_A     = 3'd0;
   localparam [2:0] MODE_B     = 3'd1;
@@ -139,7 +142,21 @@ module tt_um_eye_spi (
       .rd_data(spi_rd_data), .wr_stb(spi_wr_stb), .addr(spi_addr), .wr_data(spi_wr_data)
   );
 
-  wire [7:0] result_s = count_a - count_b;
+  // 9-bit subtract, then clamp. An 8-bit subtract turns 0-200 into +56.
+  function [7:0] sat_diff(input [7:0] a, input [7:0] b);
+    reg [8:0] d;
+    begin
+      d = {1'b0, a} - {1'b0, b};
+      if (!d[8] && d[7])
+        sat_diff = 8'h7F;
+      else if (d[8] && (d < 9'd384))
+        sat_diff = 8'h80;
+      else
+        sat_diff = d[7:0];
+    end
+  endfunction
+
+  wire [7:0] result_s = sat_diff(count_a, count_b);
 
   always @(*) begin
     case (spi_addr)
@@ -188,11 +205,10 @@ module tt_um_eye_spi (
   wire [3:0] trip_cnt_inc = trip_cnt + 4'd1;
   wire       tripped = trip_raw && (trip_cnt_inc >= trip_need);
 
-  wire [10:0] fin_a_full = sum_a >> reps_shift;
-  wire [10:0] fin_b_full = sum_b >> reps_shift;
-  wire [7:0]  fin_a = fin_a_full[7:0];
-  wire [7:0]  fin_b = fin_b_full[7:0];
-  wire [7:0]  fin_diff = fin_a - fin_b;
+  // 8 samples of 255 sum to 2040. The /1,/2,/4,/8 shift still fits in 8 bits.
+  wire [7:0] fin_a = sum_a >> reps_shift;
+  wire [7:0] fin_b = sum_b >> reps_shift;
+  wire [7:0] fin_diff = sat_diff(fin_a, fin_b);
   wire [7:0]  fin_result =
       (cfg_mode == MODE_B)    ? fin_b :
       (cfg_mode == MODE_DIFF) ? fin_diff :
@@ -357,6 +373,7 @@ module tt_um_eye_spi (
                   sum_b <= sum_b + {3'b0, cnt};
                 state <= ST_NEXT;
               end else begin
+                // timeout_n is 1..255, so this add never rolls the counter over.
                 cnt <= cnt + 8'd1;
                 if (trip_raw)
                   trip_cnt <= trip_cnt_inc;
