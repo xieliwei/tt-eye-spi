@@ -1,0 +1,54 @@
+# Tiny Tapeout project information
+project:
+  title:        "Eye SPI pad photocurrent sensor"
+  author:       "xieliwei"
+  discord:      ""
+  description:  "1x1 experimental dual-pad charge-HiZ light sensor, SPI config"
+  language:     "Verilog"
+  # Demoboard-friendly default; design is synchronous. LibreLane uses CLOCK_PERIOD 20 ns.
+  clock_hz:     10000000
+
+  tiles: "1x1"
+
+  top_module:  "tt_um_eye_spi"
+
+  source_files:
+    - "project.v"
+    - "spi_slave_rw.v"
+
+# Sense must be on uio (only pins with OE → true Hi-Z). ui has DIP 1k pulls; uo has 7-seg LED loads.
+# SPI on ui like tt_um_qr_spi; leave DIP OFF. Keep RP uio_oe_pico bits 6–7 as inputs (MCU Hi-Z).
+# Physical-mod fallback if a pull still fights photocurrent: lift/cut that net or wire foil electrode.
+pinout:
+  # Inputs
+  ui[0]: "SPI CS_n"
+  ui[1]: "SPI SCK"
+  ui[2]: "SPI MOSI"
+  ui[3]: ""
+  ui[4]: ""
+  ui[5]: ""
+  ui[6]: ""
+  ui[7]: ""
+
+  # Outputs
+  uo[0]: "SPI MISO"
+  uo[1]: "BUSY"
+  uo[2]: "DONE"
+  uo[3]: "TIMEOUT_STICKY"
+  uo[4]: ""
+  uo[5]: ""
+  uo[6]: ""
+  uo[7]: ""
+
+  # Bidirectional pins
+  uio[0]: ""
+  uio[1]: ""
+  uio[2]: ""
+  uio[3]: ""
+  uio[4]: ""
+  uio[5]: ""
+  uio[6]: "SENSE_A"
+  uio[7]: "SENSE_B"
+
+# Do not change!
+yaml_version: 6
