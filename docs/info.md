@@ -55,7 +55,7 @@ Sense has to use bidirectional pins. `uio[6]` is SENSE_A and `uio[7]` is SENSE_B
 
 If a pull or a neighbour net still fights the measurement, lift or cut that path, or wire a foil electrode to the sense pad. Write down what you cut.
 
-The die is 346.64 µm by 160.72 µm (one tile). Logic cells fill 67% of the core. With filler the flow reports 85%. Run it at 10 MHz. A full-scale 8-bit count is 255 clocks, 25.6 µs.
+The die is 346.64 µm by 160.72 µm (one tile). Logic cells fill 67% of the core. With filler the flow reports 85%. Run it at 10 MHz (100 ns). A 20 ns constraint missed setup at ss/125 C by 10.7 ns, so this is not a 50 MHz part. A full-scale 8-bit count is 255 clocks, 25.6 µs.
 
 The eye on the die is decorative Metal4, not a photodiode. An arrow in the same metal points north at the SENSE_A and SENSE_B pins. The light the circuit sees is the pad ESD junction, not a device drawn in the core. Power stripes and routes cut gaps of at least 1 µm through the artwork.
 

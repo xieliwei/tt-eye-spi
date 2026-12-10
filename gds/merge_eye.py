@@ -12,57 +12,24 @@ import sys
 
 import gdstk
 
-from gen_eye import LAYER_M4, ORIGIN
-
-# M4.2b asks for 0.3 um next to wide Metal4. Keep a full micron.
-CLEARANCE_UM = 1.0
+from gen_eye import LAYER_M4, ORIGIN, clip_to_metal, eye_artwork
 
 
-def eye_shapes():
-    art = os.path.join(os.path.dirname(os.path.abspath(__file__)), "eye_art.gds")
-    lib = gdstk.read_gds(art)
-    cell = lib.top_level()[0]
-    ox, oy = ORIGIN
-    shapes = []
-    for poly in cell.polygons:
-        if (poly.layer, poly.datatype) != LAYER_M4:
-            continue
-        moved = gdstk.Polygon(
-            [(x + ox, y + oy) for x, y in poly.points],
-            layer=LAYER_M4[0],
-            datatype=LAYER_M4[1],
-        )
-        shapes.append(moved)
-    if len(shapes) < 2:
-        raise SystemExit(f"{art}: expected a Metal4 outline and pupil")
-    return shapes
-
-
-def merge_gds(path, shapes):
+def merge_gds(path):
     lib = gdstk.read_gds(path)
     tops = lib.top_level()
     if len(tops) != 1:
         raise SystemExit(f"{path}: expected one top cell, found {len(tops)}")
     top = tops[0]
-    existing = [
-        p
-        for p in top.get_polygons(apply_repetitions=True, include_paths=True)
-        if p.layer == LAYER_M4[0]
-    ]
-    metal5 = [
-        p
-        for p in top.get_polygons(apply_repetitions=True, include_paths=True)
-        if p.layer == 81
-    ]
-    if metal5:
+    routed = top.get_polygons(apply_repetitions=True, include_paths=True)
+    if any(p.layer == 81 for p in routed):
         raise SystemExit(f"{path}: unexpected Metal5 already in the layout")
-    grown = gdstk.offset(shapes, CLEARANCE_UM, join="miter", tolerance=1e-3)
-    if gdstk.boolean(grown, existing, "and"):
-        raise SystemExit(
-            f"{path}: eye is within {CLEARANCE_UM} um of existing Metal4"
-        )
+    metal = [p for p in routed if p.layer == LAYER_M4[0]]
+    shapes = clip_to_metal(eye_artwork(), metal)
+    ox, oy = ORIGIN
     for shape in shapes:
-        top.add(shape)
+        pts = [(x + ox, y + oy) for x, y in shape.points]
+        top.add(gdstk.Polygon(pts, layer=LAYER_M4[0], datatype=LAYER_M4[1]))
     lib.write_gds(path)
     oas = os.path.splitext(path)[0] + ".oas"
     if os.path.isfile(oas):
@@ -87,12 +54,11 @@ def default_paths():
 
 
 def main():
-    shapes = eye_shapes()
     paths = sys.argv[1:] or default_paths()
     if not paths:
         raise SystemExit("no routed GDS found to stamp")
     for path in paths:
-        merge_gds(path, shapes)
+        merge_gds(path)
 
 
 if __name__ == "__main__":
