@@ -7,12 +7,21 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, RisingEdge
 
-# Pin helpers
 CS = 0
 SCK = 1
 MOSI = 2
 SENSE_A = 6
 SENSE_B = 7
+
+# 0x03: charge_high at bit6, en_b bit4, en_a bit3, mode[2:0]
+CHG = 0x40
+EN_B = 0x10
+EN_A = 0x08
+MODE_A = CHG | EN_B | EN_A | 0
+MODE_B = CHG | EN_B | EN_A | 1
+MODE_AB = CHG | EN_B | EN_A | 2
+MODE_DIFF = CHG | EN_B | EN_A | 3
+MODE_INTER = CHG | EN_B | EN_A | 5
 
 
 def _set_bit(val: int, bit: int, level: int) -> int:
@@ -37,7 +46,7 @@ async def spi_xfer(dut, rw: int, addr: int, data: int = 0) -> int:
     miso_byte = 0
 
     ui = int(dut.ui_in.value) & ~0x07
-    ui = _set_bit(ui, CS, 0)  # assert CS_n
+    ui = _set_bit(ui, CS, 0)
     ui = _set_bit(ui, SCK, 0)
     dut.ui_in.value = ui
     await ClockCycles(dut.clk, 4)
@@ -76,19 +85,6 @@ async def spi_read(dut, addr: int) -> int:
     return await spi_xfer(dut, 0, addr, 0)
 
 
-async def wait_done(dut, max_cycles: int = 5000):
-    for _ in range(max_cycles):
-        await RisingEdge(dut.clk)
-        uo = int(dut.uo_out.value)
-        if (uo >> 2) & 1:  # DONE
-            return
-        if not ((uo >> 1) & 1):  # not BUSY and maybe already done
-            st = await spi_read(dut, 0x06)
-            if st & 0x02:
-                return
-    raise AssertionError("timeout waiting for DONE")
-
-
 def drive_sense(dut, a=None, b=None):
     val = int(dut.uio_in.value)
     if a is not None:
@@ -98,165 +94,434 @@ def drive_sense(dut, a=None, b=None):
     dut.uio_in.value = val
 
 
+async def program(dut, mode, charge, settle, timeout, rep_trip):
+    await spi_write(dut, 0x03, mode)
+    await spi_write(dut, 0x04, charge)
+    await spi_write(dut, 0x05, settle)
+    await spi_write(dut, 0x06, timeout)
+    await spi_write(dut, 0x07, rep_trip)
+
+
+async def wait_done(dut, max_cycles: int = 8000):
+    for _ in range(max_cycles):
+        await RisingEdge(dut.clk)
+        uo = int(dut.uo_out.value)
+        if (uo >> 2) & 1:
+            return
+        if not ((uo >> 1) & 1):
+            st = await spi_read(dut, 0x08)
+            if st & 0x02:
+                return
+    raise AssertionError("timeout waiting for DONE")
+
+
+async def oe_high_clocks(dut, bit: int, limit: int = 400):
+    """Count clocks a sense OE bit stays high, starting from now."""
+    n = 0
+    seen = False
+    for _ in range(limit):
+        await RisingEdge(dut.clk)
+        high = (int(dut.uio_oe.value) >> bit) & 1
+        if high:
+            seen = True
+            n += 1
+        elif seen:
+            return n
+    return n if seen else -1
+
+
+async def busy_high_clocks(dut, limit: int = 20000):
+    n = 0
+    seen = False
+    for _ in range(limit):
+        await RisingEdge(dut.clk)
+        uo = int(dut.uo_out.value)
+        busy = (uo >> 1) & 1
+        done = (uo >> 2) & 1
+        if busy:
+            seen = True
+            n += 1
+        elif seen and (done or not busy):
+            return n
+    raise AssertionError("run did not finish")
+
+
+def start_clock(dut):
+    clock = Clock(dut.clk, 100, unit="ns")
+    cocotb.start_soon(clock.start())
+
+
 @cocotb.test()
 async def test_reset_defined(dut):
-    """Async reset: outputs defined, sense Hi-Z, no X."""
-    clock = Clock(dut.clk, 100, unit="ns")  # 10 MHz
-    cocotb.start_soon(clock.start())
+    """Async reset: outputs defined, sense Hi-Z, defaults readable."""
+    start_clock(dut)
     await reset_dut(dut)
 
     assert dut.uo_out.value.is_resolvable
     assert dut.uio_out.value.is_resolvable
     assert dut.uio_oe.value.is_resolvable
     assert int(dut.uio_oe.value) == 0
-    assert (int(dut.uo_out.value) & 0x0E) == 0  # busy/done/sticky clear
+    assert (int(dut.uo_out.value) & 0x0E) == 0
+
+    assert await spi_read(dut, 0x00) == 0xE1
+    assert await spi_read(dut, 0x01) == 0x03
+    assert await spi_read(dut, 0x02) == 0x00
+    assert await spi_read(dut, 0x03) == MODE_A
+    assert await spi_read(dut, 0x04) == 8
+    assert await spi_read(dut, 0x05) == 2
+    assert await spi_read(dut, 0x06) == 64
+    assert await spi_read(dut, 0x07) == 0x11
+    assert await spi_read(dut, 0x08) == 0x00
+    assert await spi_read(dut, 0x0D) == 0xFF
+    assert await spi_read(dut, 0x0E) == 0x00
 
 
 @cocotb.test()
 async def test_spi_id_rw(dut):
-    """SPI read ID/VERSION; write/read back CHARGE."""
-    clock = Clock(dut.clk, 100, unit="ns")
-    cocotb.start_soon(clock.start())
+    """Write/read charge, settle, timeout, mode, trip/repeats."""
+    start_clock(dut)
     await reset_dut(dut)
 
-    assert await spi_read(dut, 0x00) == 0xE1
-    assert await spi_read(dut, 0x01) == 0x02
+    await spi_write(dut, 0x04, 0x3C)
+    await spi_write(dut, 0x05, 0x0A)
+    await spi_write(dut, 0x06, 0x40)
+    await spi_write(dut, 0x03, MODE_DIFF)
+    await spi_write(dut, 0x07, 0x24)  # trip=2, repeats=4
+    await spi_write(dut, 0x02, 0x02)  # continuous, no start
 
-    await spi_write(dut, 0x04, 0x3C)  # CHARGE
     assert await spi_read(dut, 0x04) == 0x3C
-    await spi_write(dut, 0x05, 0x40)  # TIMEOUT
-    assert await spi_read(dut, 0x05) == 0x40
-
-    # bit2=charge_high, bits[1:0]=mode A → 0x04
-    await spi_write(dut, 0x03, 0x04)
-    assert await spi_read(dut, 0x03) == 0x04
+    assert await spi_read(dut, 0x05) == 0x0A
+    assert await spi_read(dut, 0x06) == 0x40
+    assert await spi_read(dut, 0x03) == MODE_DIFF
+    assert await spi_read(dut, 0x07) == 0x24
+    assert await spi_read(dut, 0x02) == 0x02
 
 
 @cocotb.test()
-async def test_charge_hiz_sequence(dut):
-    """Force pin: charge drives OE, then HiZ; trip ends measure with known count."""
-    clock = Clock(dut.clk, 100, unit="ns")
-    cocotb.start_soon(clock.start())
+async def test_charge_hiz_and_width(dut):
+    """OE is high for CHARGE clocks, then Hi-Z. A zero charge acts as 1."""
+    start_clock(dut)
     await reset_dut(dut)
-
-    # Hold sense high while measuring so we control trip timing.
     drive_sense(dut, a=1, b=1)
 
-    await spi_write(dut, 0x03, 0x04)  # A only, charge_high
-    await spi_write(dut, 0x04, 5)     # charge
-    await spi_write(dut, 0x05, 200)   # timeout
-
-    await spi_write(dut, 0x02, 0x01)  # start
-
-    # Watch for charge OE on A
-    saw_oe = False
-    for _ in range(40):
-        await RisingEdge(dut.clk)
-        oe = int(dut.uio_oe.value)
-        if oe & (1 << SENSE_A):
-            saw_oe = True
-            assert (int(dut.uio_out.value) >> SENSE_A) & 1 == 1
-            break
-    assert saw_oe, "expected SENSE_A OE during charge"
-
-    # Wait until OE clears (HiZ), keep pin high a few cycles, then trip low
-    for _ in range(80):
-        await RisingEdge(dut.clk)
-        if (int(dut.uio_oe.value) & (1 << SENSE_A)) == 0:
-            break
-
-    # Stay high through settle into measure, then pull low after ~20 clocks
-    drive_sense(dut, a=1)
-    await ClockCycles(dut.clk, 20)
-    drive_sense(dut, a=0)
-
-    await wait_done(dut)
-
-    count = await spi_read(dut, 0x07)
-    dut._log.info(f"COUNT_A={count}")
-    assert 5 <= count <= 80, f"unexpected count {count}"
+    await program(dut, MODE_A, charge=6, settle=2, timeout=40, rep_trip=0x11)
+    mon = cocotb.start_soon(oe_high_clocks(dut, SENSE_A))
+    await spi_write(dut, 0x02, 0x01)
+    n = await mon
+    dut._log.info(f"OE high clocks={n}")
+    assert n == 6, f"expected 6 charge clocks, saw {n}"
     assert (int(dut.uio_oe.value) & ((1 << SENSE_A) | (1 << SENSE_B))) == 0
 
+    await wait_done(dut)
+    # Pin stayed high, so this one times out at 40.
+    assert await spi_read(dut, 0x09) == 40
 
-@cocotb.test()
-async def test_timeout_sticky(dut):
-    """No trip → timeout sticky set; CLR_STICKY clears it."""
-    clock = Clock(dut.clk, 100, unit="ns")
-    cocotb.start_soon(clock.start())
-    await reset_dut(dut)
-
-    drive_sense(dut, a=1, b=1)  # never trips (charge_high → need 0)
-
-    await spi_write(dut, 0x03, 0x04)  # A only, charge_high
-    await spi_write(dut, 0x04, 2)     # charge
-    await spi_write(dut, 0x05, 30)    # timeout
+    await program(dut, MODE_A, charge=0, settle=2, timeout=8, rep_trip=0x11)
+    mon = cocotb.start_soon(oe_high_clocks(dut, SENSE_A))
     await spi_write(dut, 0x02, 0x01)
-
-    await wait_done(dut, max_cycles=2000)
-
-    st = await spi_read(dut, 0x06)
-    assert st & 0x04, f"timeout sticky expected, STATUS={st:02x}"
-    assert (int(dut.uo_out.value) >> 3) & 1
-
-    await spi_write(dut, 0x02, 0x02)  # clear timeout sticky
-    st = await spi_read(dut, 0x06)
-    assert (st & 0x04) == 0
+    n0 = await mon
+    assert n0 == 1, f"charge 0 should drive one clock, saw {n0}"
+    await wait_done(dut)
 
 
 @cocotb.test()
-async def test_differential_subtract(dut):
-    """A and B forced trips at different times → RESULT ≈ A−B."""
-    clock = Clock(dut.clk, 100, unit="ns")
-    cocotb.start_soon(clock.start())
+async def test_settle_changes_runtime(dut):
+    """A longer settle holds the pad Hi-Z longer before the count starts."""
+    start_clock(dut)
     await reset_dut(dut)
-
     drive_sense(dut, a=1, b=1)
 
-    # mode=3 diff, charge_high (bit2) → 0x07
-    await spi_write(dut, 0x03, 0x07)
-    await spi_write(dut, 0x04, 3)    # charge
-    await spi_write(dut, 0x05, 255)  # timeout
+    async def one(settle):
+        await program(dut, MODE_A, charge=2, settle=settle, timeout=5, rep_trip=0x11)
+        mon = cocotb.start_soon(busy_high_clocks(dut))
+        await spi_write(dut, 0x02, 0x01)
+        return await mon
 
+    short = await one(2)
+    long = await one(20)
+    dut._log.info(f"busy clocks settle2={short} settle20={long}")
+    assert 16 <= (long - short) <= 20
+
+
+@cocotb.test()
+async def test_pretrip_and_trip_count(dut):
+    """Pin already at the trip level: count is trip_n-1."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=0, b=0)
+
+    await program(dut, MODE_A, charge=2, settle=2, timeout=50, rep_trip=0x11)
     await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+    assert await spi_read(dut, 0x09) == 0
+    assert await spi_read(dut, 0x0B) == 0
+    assert (await spi_read(dut, 0x08) & 0x04) == 0
 
-    # A measure: after OE releases, wait, trip A early
-    phase = "wait_a_meas"
-    a_tripped = False
-    b_tripped = False
+    await program(dut, MODE_A, charge=2, settle=2, timeout=50, rep_trip=0x41)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+    assert await spi_read(dut, 0x09) == 3
+
+
+@cocotb.test()
+async def test_timeout_sticky_and_clear(dut):
+    """No trip sets the sticky flag; 0x0F bit0 clears it and min/max."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=1, b=1)
+
+    await program(dut, MODE_A, charge=2, settle=1, timeout=12, rep_trip=0x11)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+
+    st = await spi_read(dut, 0x08)
+    assert st & 0x04, f"timeout sticky expected, STATUS={st:02x}"
+    assert (int(dut.uo_out.value) >> 3) & 1
+    assert await spi_read(dut, 0x09) == 12
+    assert await spi_read(dut, 0x0D) == 12
+    assert await spi_read(dut, 0x0E) == 12
+    assert st & 0x08  # sticky_valid
+
+    await spi_write(dut, 0x0F, 0x01)
+    st = await spi_read(dut, 0x08)
+    assert (st & 0x0C) == 0
+    assert await spi_read(dut, 0x0D) == 0xFF
+    assert await spi_read(dut, 0x0E) == 0x00
+
+
+@cocotb.test()
+async def test_repeats_average_and_clamp(dut):
+    """Equal samples average to themselves. repeats=3 is clamped to 4."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=1, b=1)
+
+    await program(dut, MODE_A, charge=1, settle=1, timeout=10, rep_trip=0x14)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+    assert await spi_read(dut, 0x09) == 10
+
+    async def t_rep(code):
+        await program(dut, MODE_A, charge=1, settle=1, timeout=10, rep_trip=code)
+        mon = cocotb.start_soon(busy_high_clocks(dut))
+        await spi_write(dut, 0x02, 0x01)
+        return await mon
+
+    t1 = await t_rep(0x11)
+    t3 = await t_rep(0x13)  # written 3, clamped to 4
+    dut._log.info(f"busy repeats1={t1} repeats3clamped={t3}")
+    assert t3 > t1 * 3.5
+
+
+@cocotb.test()
+async def test_differential_and_signed(dut):
+    """A already tripped, B times out: RESULT and RESULT_S are A-B."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=0, b=1)
+
+    await program(dut, MODE_DIFF, charge=2, settle=2, timeout=20, rep_trip=0x11)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+
+    a = await spi_read(dut, 0x09)
+    b = await spi_read(dut, 0x0A)
+    res = await spi_read(dut, 0x0B)
+    res_s = await spi_read(dut, 0x0C)
+    dut._log.info(f"A={a} B={b} RESULT={res} RESULT_S={res_s}")
+    assert a == 0
+    assert b == 20
+    assert res == (a - b) & 0xFF
+    assert res_s == res
+    assert res_s == 0xEC  # -20
+
+
+@cocotb.test()
+async def test_ab_and_interleave(dut):
+    """A-then-B and interleave both publish A and B. Mode 4 does not measure B."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=0, b=1)
+
+    await program(dut, MODE_AB, charge=2, settle=2, timeout=15, rep_trip=0x11)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+    assert await spi_read(dut, 0x09) == 0
+    assert await spi_read(dut, 0x0A) == 15
+    assert await spi_read(dut, 0x0B) == 0  # RESULT is A
+
+    await spi_write(dut, 0x0F, 0x01)
+    await program(dut, MODE_INTER, charge=2, settle=2, timeout=15, rep_trip=0x11)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+    assert await spi_read(dut, 0x09) == 0
+    assert await spi_read(dut, 0x0A) == 15
+
+    # Mode 4 is unimplemented: it measures A only, so B's OE never rises
+    # and COUNT_B is cleared.
+    await program(dut, CHG | EN_B | EN_A | 4, charge=4, settle=2, timeout=15, rep_trip=0x11)
+    saw_b = False
+
+    async def watch_b():
+        nonlocal saw_b
+        for _ in range(800):
+            await RisingEdge(dut.clk)
+            if (int(dut.uio_oe.value) >> SENSE_B) & 1:
+                saw_b = True
+                return
+
+    mon = cocotb.start_soon(watch_b())
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+    await mon
+    assert not saw_b
+    assert await spi_read(dut, 0x09) == 0
+    assert await spi_read(dut, 0x0A) == 0
+
+
+@cocotb.test()
+async def test_mode_b_and_charge_low(dut):
+    """Mode B drives SENSE_B. Charge-low drives the pad low and trips on high."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=1, b=0)
+
+    await program(dut, MODE_B, charge=4, settle=2, timeout=30, rep_trip=0x11)
+    mon = cocotb.start_soon(oe_high_clocks(dut, SENSE_B))
+    await spi_write(dut, 0x02, 0x01)
+    # While OE might already be done by the time we look, the monitor started first.
+    n = await mon
+    assert n == 4
+    await wait_done(dut)
+    assert await spi_read(dut, 0x0A) == 0
+    assert await spi_read(dut, 0x0B) == 0
+
+    # Charge low, pin already high → immediate trip, and the pad is driven low.
+    drive_sense(dut, a=1, b=1)
+    await program(dut, EN_B | EN_A | 0, charge=5, settle=2, timeout=30, rep_trip=0x11)
+    saw_low = False
+
+    async def watch_drive():
+        nonlocal saw_low
+        for _ in range(400):
+            await RisingEdge(dut.clk)
+            oe = int(dut.uio_oe.value)
+            out = int(dut.uio_out.value)
+            if (oe >> SENSE_A) & 1:
+                assert ((out >> SENSE_A) & 1) == 0
+                saw_low = True
+                return
+
+    mon = cocotb.start_soon(watch_drive())
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+    await mon
+    assert saw_low
+    assert await spi_read(dut, 0x09) == 0
+
+
+@cocotb.test()
+async def test_sticky_minmax_signed(dut):
+    """Min/max follow the signed difference, then a disabled start leaves them."""
+    start_clock(dut)
+    await reset_dut(dut)
+
+    # A times out at 10, B already tripped → diff = +10
+    drive_sense(dut, a=1, b=0)
+    await program(dut, MODE_DIFF, charge=1, settle=1, timeout=10, rep_trip=0x11)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+    assert await spi_read(dut, 0x0B) == 10
+
+    # A tripped, B times out → diff = -10
+    drive_sense(dut, a=0, b=1)
+    await ClockCycles(dut.clk, 4)
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+    assert await spi_read(dut, 0x0B) == 0xF6
+    assert await spi_read(dut, 0x0D) == 0xF6
+    assert await spi_read(dut, 0x0E) == 10
+
+    # No enabled pin: zeros, sticky unchanged.
+    await spi_write(dut, 0x03, CHG | 0)  # mode A, both enables off
+    await spi_write(dut, 0x02, 0x01)
+    await wait_done(dut)
+    assert await spi_read(dut, 0x09) == 0
+    assert await spi_read(dut, 0x0B) == 0
+    assert await spi_read(dut, 0x0D) == 0xF6
+    assert await spi_read(dut, 0x0E) == 10
+
+
+@cocotb.test()
+async def test_continuous_and_abort(dut):
+    """Continuous restarts after DONE. Abort drops OE and stays idle."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=1, b=1)
+
+    # Long timeout so the second pass is still running when the abort frame lands.
+    await program(dut, MODE_A, charge=1, settle=1, timeout=200, rep_trip=0x11)
+
+    saw_done = False
+    restarted = False
+    await spi_write(dut, 0x02, 0x03)  # start + continuous
     for _ in range(4000):
         await RisingEdge(dut.clk)
-        oe = int(dut.uio_oe.value)
-        busy = (int(dut.uo_out.value) >> 1) & 1
-        done = (int(dut.uo_out.value) >> 2) & 1
+        uo = int(dut.uo_out.value)
+        busy = (uo >> 1) & 1
+        done = (uo >> 2) & 1
+        if done and not busy:
+            saw_done = True
+        elif saw_done and busy:
+            restarted = True
+            break
+    assert saw_done and restarted
 
-        if phase == "wait_a_meas":
-            if (oe & (1 << SENSE_A)) == 0 and busy:
-                # allow settle+some measure clocks
+    await spi_write(dut, 0x02, 0x04)  # abort, and bit1 clears continuous
+    await ClockCycles(dut.clk, 4)
+    for _ in range(80):
+        await RisingEdge(dut.clk)
+        uo = int(dut.uo_out.value)
+        assert ((uo >> 1) & 1) == 0
+        assert ((uo >> 2) & 1) == 0
+    assert int(dut.uio_oe.value) == 0
+
+    # A fresh one-shot can still be aborted before DONE.
+    await program(dut, MODE_A, charge=2, settle=1, timeout=200, rep_trip=0x11)
+    await spi_write(dut, 0x02, 0x01)
+    await ClockCycles(dut.clk, 10)
+    await spi_write(dut, 0x02, 0x04)
+    await ClockCycles(dut.clk, 6)
+    uo = int(dut.uo_out.value)
+    assert ((uo >> 1) & 1) == 0
+    assert ((uo >> 2) & 1) == 0
+    assert int(dut.uio_oe.value) == 0
+
+
+@cocotb.test()
+async def test_forced_mid_count(dut):
+    """Hold the pin off-trip, then trip: count lands in that window."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=1, b=1)
+
+    await program(dut, MODE_A, charge=3, settle=2, timeout=80, rep_trip=0x11)
+
+    async def trip_after_charge():
+        saw = False
+        for _ in range(200):
+            await RisingEdge(dut.clk)
+            if (int(dut.uio_oe.value) >> SENSE_A) & 1:
+                saw = True
+            elif saw:
                 await ClockCycles(dut.clk, 15)
-                drive_sense(dut, a=0, b=1)
-                a_tripped = True
-                phase = "wait_b_charge"
-        elif phase == "wait_b_charge":
-            if oe & (1 << SENSE_B):
-                phase = "wait_b_meas"
-                drive_sense(dut, a=0, b=1)
-        elif phase == "wait_b_meas":
-            if (oe & (1 << SENSE_B)) == 0:
-                await ClockCycles(dut.clk, 40)
-                drive_sense(dut, a=0, b=0)
-                b_tripped = True
-                phase = "wait_done"
-        elif phase == "wait_done":
-            if done:
-                break
+                drive_sense(dut, a=0)
+                return
+        raise AssertionError("SENSE_A never driven")
 
-    assert a_tripped and b_tripped
-
+    cocotb.start_soon(trip_after_charge())
+    await spi_write(dut, 0x02, 0x01)
     await wait_done(dut)
-    a = await spi_read(dut, 0x07)
-    b = await spi_read(dut, 0x08)
-    res = await spi_read(dut, 0x09)
-    res_s = res if res < 0x80 else res - 0x100
-    dut._log.info(f"A={a} B={b} RESULT_S={res_s}")
-    assert b > a, f"expected B count > A count, A={a} B={b}"
-    assert abs(res_s - (a - b)) <= 1
+    count = await spi_read(dut, 0x09)
+    dut._log.info(f"mid COUNT_A={count}")
+    assert 8 <= count <= 40

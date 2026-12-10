@@ -10,10 +10,12 @@ Top module: `tt_um_eye_spi`
 
 1. Drive sense pad **high** (or low) for a programmable charge time.
 2. Switch the pad to **Hi-Z** (`uio_oe=0`).
-3. Count clocks until the CMOS input trips (or timeout).
+3. Wait out settle, then count clocks until the CMOS input trips (or timeout).
 4. More photocurrent → faster decay → **smaller** count (with charge-high).
 
-Two pads (`SENSE_A` / `SENSE_B`) support A only, B only, A then B, and A−B. Charge and timeout are **8-bit**. Settle is a fixed 2 clocks. Full scale is 255 clocks (25.6 µs at 10 MHz); clock slower if the pad decays slower than that. “Gain” here means those digital timings, not an analog PGA.
+Two pads (`SENSE_A` / `SENSE_B`) support A only, B only, A then B, signed A−B, and an interleaved repeat of A then B. Charge, settle, and timeout are **8-bit** (full scale 255 clocks, 25.6 µs at 10 MHz). Repeats are clamped to 1/2/4/8 and averaged by a right shift. Trip count is how many clocks in a row the pin must sit past the threshold. “Gain” here means those digital knobs, not an analog PGA.
+
+The fixed-point ratio divider is not in this build. Next to settle, repeats, and min/max it used up the routing margin. A write of mode `4` measures A only.
 
 ## Pin map
 
@@ -44,19 +46,25 @@ If a pull or neighbour still fights the measurement: **physical-mod fallback** �
 | Addr | R/W | Name |
 |------|-----|------|
 | `0x00` | R | ID (`0xE1`) |
-| `0x01` | R | VERSION (`0x02`) |
-| `0x02` | W | CTRL: bit0 start, bit1 clear timeout sticky |
-| `0x03` | R/W | MODE[1:0], CHARGE_HIGH (bit2) |
-| `0x04` | R/W | CHARGE cycles (8-bit; `0` means 1) |
-| `0x05` | R/W | TIMEOUT cycles (8-bit; `0` means 1) |
-| `0x06` | R | STATUS: bit0 busy, bit1 done, bit2 timeout_sticky |
-| `0x07` | R | COUNT_A |
-| `0x08` | R | COUNT_B |
-| `0x09` | R | RESULT |
+| `0x01` | R | VERSION (`0x03`) |
+| `0x02` | R/W | CTRL write: bit0 start, bit1 continuous, bit2 abort. Readback is bit1 only |
+| `0x03` | R/W | MODE[2:0], EN_A (bit3), EN_B (bit4), CHARGE_HIGH (bit6) |
+| `0x04` | R/W | CHARGE cycles (`0` means 1) |
+| `0x05` | R/W | SETTLE cycles (`0` means 1; use ≥ 2) |
+| `0x06` | R/W | TIMEOUT cycles (`0` means 1) |
+| `0x07` | R/W | REPEATS[3:0], TRIP_N[7:4] (`0` means 1). Repeats used as 1, 2, 4, or 8 |
+| `0x08` | R | STATUS: bit0 busy, bit1 done, bit2 timeout_sticky, bit3 sticky_valid |
+| `0x09` | R | COUNT_A (shift-average) |
+| `0x0A` | R | COUNT_B (shift-average) |
+| `0x0B` | R | RESULT, captured when DONE rises |
+| `0x0C` | R | RESULT_S, signed COUNT_A − COUNT_B |
+| `0x0D` | R | STICKY_MIN |
+| `0x0E` | R | STICKY_MAX |
+| `0x0F` | W | bit0 clears timeout sticky and min/max |
 
-Modes: `0` A only, `1` B only, `2` A then B (RESULT = A), `3` diff (RESULT = A−B, 8-bit two's complement). Settle is 2 clocks. A zero CHARGE or TIMEOUT is treated as 1.
+Modes: `0` A, `1` B, `2` A then B (RESULT = A), `3` signed A−B, `5` interleave (same A-then-B sequence as mode 2, both enables respected). Mode `4` is reserved and measures A only. A disabled pin is skipped; if the mode has nothing left to measure, the run publishes zeros and does not move min/max.
 
-Write CHARGE, TIMEOUT, and MODE while idle. RESULT in diff mode wraps; read COUNT_A and COUNT_B if you need the full difference.
+Every write to CTRL stores CONTINUOUS from bit1, including a start or abort. Abort wins over start in the same byte and releases the pad. Sticky compare is signed in mode 3 and unsigned otherwise — clear it when you change mode. Write the timing registers while idle. RESULT in diff mode is 8-bit two's complement; COUNT_A and COUNT_B still hold the magnitudes.
 
 `clock_hz` in `info.yaml` is **10_000_000** (demoboard docs). Hardening still uses `src/config.json` (`CLOCK_PERIOD` 20 ns).
 
@@ -84,9 +92,9 @@ make -B SIM=icarus
 
 ## Status
 
-**Implemented:** dual-sense charge→Hi-Z FSM (A, B, A-then-B, A−B), 8-bit charge/timeout, SPI, async `rst_n`, cocotb (reset, SPI R/W, charge→Hi-Z, timeout sticky, differential subtract).
+**Implemented:** dual-sense charge→Hi-Z, programmable settle/charge/timeout, trip persistence, 1/2/4/8 repeats with a shift average, modes A / B / A-then-B / signed subtract / interleave, sticky min/max, continuous and abort, per-pin enables, charge polarity, async `rst_n`. Counters stay 8-bit so one tile can place.
 
-Cut so a 1×1 tile can place: ratio divider, repeat/average, sticky min/max, continuous/abort, per-pin enables, programmable settle and trip count. Counters are 8 bits.
+Left out: the ratio divider (`(A<<4)/B`). Next to the other knobs it didn't leave routing room. Mode 4 reads back but measures A only.
 
 **TODO:**
 
