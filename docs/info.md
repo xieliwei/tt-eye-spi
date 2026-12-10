@@ -62,7 +62,7 @@ Sense has to use bidirectional pins. `uio[6]` is SENSE_A and `uio[7]` is SENSE_B
 
 If a pull or a neighbour net still fights the measurement, lift or cut that path, or wire a foil electrode to the sense pad. Write down what you cut.
 
-The die is 346.64 µm by 160.72 µm (one tile). Core area is 51967 µm². The 100 ns GDS build reports 86% instance utilization, filler included (7183 µm² of that is filler). Setup slack at ss/125 °C, 3.0 V is 51.1 ns. Hold slack at ff/−40 °C, 3.6 V is 0.15 ns. Both are met, with no setup or hold violations. Run it at 10 MHz. That slack does not cover a 50 MHz clock.
+The die is 346.64 µm by 160.72 µm (one tile). Core area is 51967 µm². The 100 ns GDS build reports 89% instance utilization, filler included (5600 µm² of that is filler). Setup slack at ss/125 °C, 3.0 V is 59.2 ns. Hold slack at ff/−40 °C, 3.6 V is 0.20 ns. Both are met, with no setup or hold violations. Run it at 10 MHz. That slack does not cover a 50 MHz clock.
 
 The eye on the die is decorative Metal4, not a photodiode. An arrow in the same metal points north at the SENSE_A and SENSE_B pins. The light the circuit sees is the pad ESD junction, not a device drawn in the core. Power stripes and routes cut gaps of at least 1 µm through the artwork.
 

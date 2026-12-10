@@ -69,7 +69,7 @@ Modes: `0` A, `1` B, `2` A then B (RESULT = A), `3` signed A−B, `5` interleave
 
 Every write to CTRL stores CONTINUOUS from bit1, including a start or abort. Abort wins over start in the same byte and releases the pad. Sticky compare is signed in mode 3 and unsigned otherwise — clear it when you change mode. Write the timing registers while idle. Diff-mode RESULT and RESULT_S clamp at -128 and +127. COUNT_A and COUNT_B still hold the magnitudes, so a 200-count gap reads as the rail. On a timeout the count equals the TIMEOUT register.
 
-`clock_hz` in `info.yaml` is 10000000. `src/config.json` sets `CLOCK_PERIOD` to 100 ns. On that build, setup slack at ss/125 °C, 3.0 V is 51.1 ns and hold slack at ff/−40 °C, 3.6 V is 0.15 ns.
+`clock_hz` in `info.yaml` is 10000000. `src/config.json` sets `CLOCK_PERIOD` to 100 ns. On that build, setup slack at ss/125 °C, 3.0 V is 59.2 ns and hold slack at ff/−40 °C, 3.6 V is 0.20 ns.
 
 ## Repo layout
 
