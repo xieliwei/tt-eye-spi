@@ -51,11 +51,15 @@ Configuration and readout are **SPI-only** (Mode 0, 16-bit frames `{R/W, addr[6:
 
 ### Quiet pins and physical-mod fallback
 
-Sense **must** use bidirectional pins. This design picks **`uio[6]` / `uio[7]`** to avoid the 7-segment loads on `uo[*]` and typical DIP/button traffic on many `ui` lines. SPI uses `ui[0:2]` (CS/SCK/MOSI) and `uo[0]` (MISO), similar to `tt-qr-spi`’s SPI inputs.
+Sense has to use bidirectional pins. `uio[6]` is SENSE_A and `uio[7]` is SENSE_B, chosen to stay off the 7-segment loads on `uo` and the DIP/button paths on `ui`. SPI is `ui[0]` CS_n, `ui[1]` SCK, `ui[2]` MOSI, and `uo[0]` MISO. Status is on `uo[1:3]`.
 
-If measurement still fights a pull or neighbour net: cut/lift that path on the demoboard or wire a foil electrode to the sense pad. Prefer documenting the mod over pretending the stock board is quiet.
+If a pull or a neighbour net still fights the measurement, lift or cut that path, or wire a foil electrode to the sense pad. Write down what you cut.
 
-The eye drawn on the die is decorative Metal4, not a photodiode layout.
+The die is 346.64 µm by 160.72 µm (one tile). Logic cells fill 67% of the core. With filler the flow reports 85%. Run it at 10 MHz. A full-scale 8-bit count is 255 clocks, 25.6 µs.
+
+The eye on the die is decorative Metal4, not a photodiode. An arrow in the same metal points north at the SENSE_A and SENSE_B pins. The light the circuit sees is the pad ESD junction, not a device drawn in the core. Power stripes and routes cut gaps of at least 1 µm through the artwork.
+
+![Metal4 eye](eye_metal4.png)
 
 ## How to test
 

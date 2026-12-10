@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Stamp the eye onto the routed GDS.
 
-Metal4 (layer 46, datatype 0) is the top metal available to a GF180 Tiny
-Tapeout user tile. Metal5 is not drawn. The polygons land in a gap that the
-router left empty, clear of the power stripes, pin metal, and labels.
+Metal4 (layer 46, datatype 0) is the top metal on this GF180 tile.
+Metal5 is not drawn. The eye and arrow are cut around routes, stripes,
+pins, and labels.
 """
 
 import glob

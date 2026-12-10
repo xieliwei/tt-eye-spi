@@ -17,7 +17,7 @@ Two pads (`SENSE_A` / `SENSE_B`) support A only, B only, A then B, signed A−B,
 
 The fixed-point ratio divider is not in this build. Next to settle, repeats, and min/max it used up the routing margin. A write of mode `4` measures A only.
 
-The eye on the die is decorative Metal4, not a photodiode layout.
+The eye on the die is decorative Metal4, not a photodiode. The arrow points at the sense pads.
 
 ## Pin map
 
@@ -39,7 +39,7 @@ SPI framing matches a Mode-0 16-bit register access: `{R/W, addr[6:0], data[7:0]
 
 Charge→Hi-Z needs **bidirectional** pads (`uio_*` + `uio_oe`). Dedicated `ui`/`uo` cannot Hi-Z.
 
-On the Tiny Tapeout demoboard, `uo[0:7]` drive the 7-segment (heavy loads) and `ui` often sit on DIP/button paths. **`uio[6]` / `uio[7]`** are the quietest bidir pair for a digital-only tile (no 7-seg sink). SPI sits on `ui[0:2]` like `tt-qr-spi`, with MISO/status on `uo[0:3]`.
+On the demoboard, `uo[0:7]` drive the 7-segment and `ui` often sits on DIP or button paths. `uio[6]` and `uio[7]` stay off those loads. SPI is on `ui[0:2]`, with MISO and status on `uo[0:3]`.
 
 If a pull or neighbour still fights the measurement: **physical-mod fallback** — lift/cut the offending demoboard path or wire the pad to a foil electrode on a quiet net. Document what you cut.
 
