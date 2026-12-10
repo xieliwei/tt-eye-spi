@@ -18,6 +18,37 @@ jobs:
         with:
           pdk: gf180mcuD
 
+      # Metal4 is the top metal on this tile. Stamp the eye after routing so
+      # it does not block placement, and replace the artifacts precheck reads.
+      - name: Stamp Metal4 eye
+        shell: bash
+        run: |
+          python -c "import gdstk" || pip install gdstk
+          python gds/merge_eye.py
+
+      - name: Render stamped GDS
+        shell: bash
+        run: ./tt/tt_tool.py --create-png $TT_ARGS || echo "WARNING: PNG render failed"
+
+      - name: Upload stamped submission
+        uses: actions/upload-artifact@v7
+        with:
+          name: tt_submission
+          overwrite: true
+          path: |
+            src/*
+            docs/*
+            tt_submission/*
+            info.yaml
+            LICENSE
+
+      - name: Upload stamped render
+        uses: actions/upload-artifact@v7
+        with:
+          name: gds_render
+          overwrite: true
+          path: gds_render.png
+
   precheck:
     needs: gds
     runs-on: ubuntu-24.04

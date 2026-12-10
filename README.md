@@ -17,6 +17,8 @@ Two pads (`SENSE_A` / `SENSE_B`) support A only, B only, A then B, signed A−B,
 
 The fixed-point ratio divider is not in this build. Next to settle, repeats, and min/max it used up the routing margin. A write of mode `4` measures A only.
 
+The eye on the die is decorative Metal4, not a photodiode layout.
+
 ## Pin map
 
 | Pin | Function |
@@ -98,7 +100,6 @@ Left out: the ratio divider (`(A<<4)/B`). Next to the other knobs it didn't leav
 
 **TODO:**
 
-- Eye GDS die artwork — **phase 2** (digital path first).
 - Silicon / demoboard bring-up: confirm quiet pins; foil electrode if pad photocurrent is too weak; physical-mod if pulls win.
 - Optional: tune default CHARGE/SETTLE/TIMEOUT after first light.
 

@@ -55,9 +55,7 @@ Sense **must** use bidirectional pins. This design picks **`uio[6]` / `uio[7]`**
 
 If measurement still fights a pull or neighbour net: cut/lift that path on the demoboard or wire a foil electrode to the sense pad. Prefer documenting the mod over pretending the stock board is quiet.
 
-### GDS artwork (planned)
-
-Phase 2: simple **eye** metal/fill artwork on the same 1×1. Not required for digital bring-up.
+The eye drawn on the die is decorative Metal4, not a photodiode layout.
 
 ## How to test
 
