@@ -13,7 +13,7 @@ Top module: `tt_um_eye_spi`
 3. Wait out settle, then count clocks until the CMOS input trips (or timeout).
 4. More photocurrent → faster decay → **smaller** count (with charge-high).
 
-Two pads (`SENSE_A` / `SENSE_B`) support A only, B only, A then B, signed A−B, and an interleaved repeat of A then B. Charge, settle, and timeout are **8-bit** (full scale 255 clocks, 25.6 µs at 10 MHz). Repeats are clamped to 1/2/4/8 and averaged by a right shift. Trip count is how many clocks in a row the pin must sit past the threshold. “Gain” here means those digital knobs, not an analog PGA.
+Two pads (`SENSE_A` / `SENSE_B`) support A only, B only, A then B, signed A−B, and an interleaved repeat of A then B. Charge, settle, timeout, and the decay count share one prescaler (`0x10[1:0]`): `0` /1, `1` /16, `2` /256, `3` /1024. Default is /1, so a full-scale 8-bit count is 255 ticks, 25.5 µs at 10 MHz. /16 is 408 µs, /256 is 6.528 ms, /1024 is 26.112 ms. SPI stays on `clk`. Repeats are clamped to 1/2/4/8 and averaged by a right shift. Trip count is how many ticks in a row the pin must sit past the threshold.
 
 The fixed-point ratio divider is not in this build. Next to settle, repeats, and min/max it used up the routing margin. A write of mode `4` measures A only.
 
@@ -48,7 +48,7 @@ If a pull or neighbour still fights the measurement: **physical-mod fallback** �
 | Addr | R/W | Name |
 |------|-----|------|
 | `0x00` | R | ID (`0xE1`) |
-| `0x01` | R | VERSION (`0x03`) |
+| `0x01` | R | VERSION (`0x04`) |
 | `0x02` | R/W | CTRL write: bit0 start, bit1 continuous, bit2 abort. Readback is bit1 only |
 | `0x03` | R/W | MODE[2:0], EN_A (bit3), EN_B (bit4), CHARGE_HIGH (bit6) |
 | `0x04` | R/W | CHARGE cycles (`0` means 1) |
@@ -63,6 +63,7 @@ If a pull or neighbour still fights the measurement: **physical-mod fallback** �
 | `0x0D` | R | STICKY_MIN |
 | `0x0E` | R | STICKY_MAX |
 | `0x0F` | W | bit0 clears timeout sticky and min/max |
+| `0x10` | R/W | PRE[1:0]. `0` /1, `1` /16, `2` /256, `3` /1024. Reset is /1 |
 
 Modes: `0` A, `1` B, `2` A then B (RESULT = A), `3` signed A−B, `5` interleave (same A-then-B sequence as mode 2, both enables respected). Mode `4` is reserved and measures A only. A disabled pin is skipped; if the mode has nothing left to measure, the run publishes zeros and does not move min/max.
 

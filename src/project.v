@@ -19,7 +19,7 @@
  *
  * Registers (all 8-bit):
  *   0x00 R  ID 0xE1
- *   0x01 R  VERSION 0x03
+ *   0x01 R  VERSION 0x04
  *   0x02 RW CTRL  W: bit0 start, bit1 continuous, bit2 abort
  *                 R: bit1 continuous (start/abort are pulses)
  *   0x03 RW mode[2:0], EN_A bit3, EN_B bit4, CHARGE_HIGH bit6
@@ -27,6 +27,9 @@
  *   0x05 RW SETTLE   (0 means 1; use >= 2 with the 2-flop sync)
  *   0x06 RW TIMEOUT  (0 means 1)
  *   0x07 RW repeats[3:0] (used as 1/2/4/8), trip_n[7:4] (0 means 1)
+ *   0x10 RW PRE[1:0]  0=/1, 1=/16, 2=/256, 3=/1024. Default /1.
+ *                 Scales charge, settle, timeout, and the decay count.
+ *                 SPI stays on clk.
  *   0x08 R  STATUS busy, done, timeout_sticky, sticky_valid
  *   0x09 R  COUNT_A  shift-average of the A samples
  *   0x0A R  COUNT_B
@@ -67,7 +70,7 @@ module tt_um_eye_spi (
   localparam SENSE_B = 7;
 
   localparam [7:0] REG_ID      = 8'hE1;
-  localparam [7:0] REG_VERSION = 8'h03;
+  localparam [7:0] REG_VERSION = 8'h04;
 
   localparam [2:0] MODE_A     = 3'd0;
   localparam [2:0] MODE_B     = 3'd1;
@@ -92,6 +95,8 @@ module tt_um_eye_spi (
   reg  [7:0] cfg_charge;
   reg  [7:0] cfg_settle;
   reg  [7:0] cfg_timeout;
+  reg  [1:0] cfg_div;
+  reg  [9:0] psc;
 
   reg        busy;
   reg        done;
@@ -147,6 +152,7 @@ module tt_um_eye_spi (
       7'h06: spi_rd_data = cfg_timeout;
       7'h07: spi_rd_data = {cfg_trip_n, cfg_repeats};
       7'h08: spi_rd_data = {4'b0, sticky_valid, timeout_sticky, done, busy};
+      7'h10: spi_rd_data = {6'b0, cfg_div};
       7'h09: spi_rd_data = count_a;
       7'h0A: spi_rd_data = count_b;
       7'h0B: spi_rd_data = result_q;
@@ -192,6 +198,14 @@ module tt_um_eye_spi (
       (cfg_mode == MODE_DIFF) ? fin_diff :
                                 fin_a;
 
+  // 0=/1, 1=/16, 2=/256, 3=/1024. Terminal count is divisor-1.
+  wire [9:0] div_m1 =
+      (cfg_div == 2'd1) ? 10'd15 :
+      (cfg_div == 2'd2) ? 10'd255 :
+      (cfg_div == 2'd3) ? 10'd1023 :
+                          10'd0;
+  wire meas_tick = (psc >= div_m1);
+
   wire do_start = spi_wr_stb && (spi_addr == 7'h02) && spi_wr_data[0];
   wire do_abort = spi_wr_stb && (spi_addr == 7'h02) && spi_wr_data[2];
   wire do_clr   = spi_wr_stb && (spi_addr == 7'h0F) && spi_wr_data[0];
@@ -209,6 +223,8 @@ module tt_um_eye_spi (
       cfg_charge      <= 8'd8;
       cfg_settle      <= 8'd2;
       cfg_timeout     <= 8'd64;
+      cfg_div         <= 2'd0;
+      psc             <= 10'd0;
 
       busy            <= 1'b0;
       done            <= 1'b0;
@@ -252,6 +268,7 @@ module tt_um_eye_spi (
             cfg_repeats <= spi_wr_data[3:0];
             cfg_trip_n  <= spi_wr_data[7:4];
           end
+          7'h10: cfg_div <= spi_wr_data[1:0];
           default: ;
         endcase
       end
@@ -270,6 +287,7 @@ module tt_um_eye_spi (
               sum_b       <= 11'd0;
               active_is_b <= !want_a;
               cnt         <= charge_n;
+              psc         <= 10'd0;
               state       <= ST_CHARGE;
               if (cfg_repeats <= 4'd1) begin
                 reps_n     <= 4'd1;
@@ -299,39 +317,54 @@ module tt_um_eye_spi (
           ST_CHARGE: begin
             sense_oe_a <= !active_is_b;
             sense_oe_b <= active_is_b;
-            if (cnt <= 8'd1) begin
-              cnt   <= settle_n;
-              state <= ST_SETTLE;
+            if (meas_tick) begin
+              psc <= 10'd0;
+              if (cnt <= 8'd1) begin
+                cnt   <= settle_n;
+                state <= ST_SETTLE;
+              end else begin
+                cnt <= cnt - 8'd1;
+              end
             end else begin
-              cnt <= cnt - 8'd1;
+              psc <= psc + 10'd1;
             end
           end
 
           ST_SETTLE: begin
             trip_cnt <= 4'd0;
-            if (cnt <= 8'd1) begin
-              cnt   <= 8'd0;
-              state <= ST_MEASURE;
+            if (meas_tick) begin
+              psc <= 10'd0;
+              if (cnt <= 8'd1) begin
+                cnt   <= 8'd0;
+                state <= ST_MEASURE;
+              end else begin
+                cnt <= cnt - 8'd1;
+              end
             end else begin
-              cnt <= cnt - 8'd1;
+              psc <= psc + 10'd1;
             end
           end
 
           ST_MEASURE: begin
-            if (tripped || (cnt >= timeout_n)) begin
-              if (!tripped)
-                timeout_sticky <= 1'b1;
-              if (!active_is_b)
-                sum_a <= sum_a + {3'b0, cnt};
-              else
-                sum_b <= sum_b + {3'b0, cnt};
-              state <= ST_NEXT;
+            if (meas_tick) begin
+              psc <= 10'd0;
+              if (tripped || (cnt >= timeout_n)) begin
+                if (!tripped)
+                  timeout_sticky <= 1'b1;
+                if (!active_is_b)
+                  sum_a <= sum_a + {3'b0, cnt};
+                else
+                  sum_b <= sum_b + {3'b0, cnt};
+                state <= ST_NEXT;
+              end else begin
+                cnt <= cnt + 8'd1;
+                if (trip_raw)
+                  trip_cnt <= trip_cnt_inc;
+                else
+                  trip_cnt <= 4'd0;
+              end
             end else begin
-              cnt <= cnt + 8'd1;
-              if (trip_raw)
-                trip_cnt <= trip_cnt_inc;
-              else
-                trip_cnt <= 4'd0;
+              psc <= psc + 10'd1;
             end
           end
 
@@ -339,11 +372,13 @@ module tt_um_eye_spi (
             if (!active_is_b && want_b) begin
               active_is_b <= 1'b1;
               cnt         <= charge_n;
+              psc         <= 10'd0;
               state       <= ST_CHARGE;
             end else if ((rep_idx + 4'd1) < reps_n) begin
               rep_idx     <= rep_idx + 4'd1;
               active_is_b <= !want_a;
               cnt         <= charge_n;
+              psc         <= 10'd0;
               state       <= ST_CHARGE;
             end else begin
               state <= ST_FINISH;

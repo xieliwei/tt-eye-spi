@@ -164,7 +164,8 @@ async def test_reset_defined(dut):
     assert (int(dut.uo_out.value) & 0x0E) == 0
 
     assert await spi_read(dut, 0x00) == 0xE1
-    assert await spi_read(dut, 0x01) == 0x03
+    assert await spi_read(dut, 0x01) == 0x04
+    assert await spi_read(dut, 0x10) == 0x00
     assert await spi_read(dut, 0x02) == 0x00
     assert await spi_read(dut, 0x03) == MODE_A
     assert await spi_read(dut, 0x04) == 8
@@ -525,3 +526,31 @@ async def test_forced_mid_count(dut):
     count = await spi_read(dut, 0x09)
     dut._log.info(f"mid COUNT_A={count}")
     assert 8 <= count <= 40
+
+
+@cocotb.test()
+async def test_prescale_div1_and_div16(dut):
+    """/1 keeps charge width. /16 stretches it by 16. The stored count stays in ticks."""
+    start_clock(dut)
+    await reset_dut(dut)
+    drive_sense(dut, a=1, b=1)
+
+    await program(dut, MODE_A, charge=4, settle=1, timeout=6, rep_trip=0x11)
+    await spi_write(dut, 0x10, 0x00)
+    assert await spi_read(dut, 0x10) == 0
+    mon = cocotb.start_soon(oe_high_clocks(dut, SENSE_A, limit=800))
+    await spi_write(dut, 0x02, 0x01)
+    n1 = await mon
+    assert n1 == 4, f"/1 charge should be 4 clocks, saw {n1}"
+    await wait_done(dut)
+    assert await spi_read(dut, 0x09) == 6
+
+    await spi_write(dut, 0x10, 0x01)
+    assert await spi_read(dut, 0x10) == 1
+    mon = cocotb.start_soon(oe_high_clocks(dut, SENSE_A, limit=800))
+    await spi_write(dut, 0x02, 0x01)
+    n16 = await mon
+    dut._log.info(f"OE clocks /1={n1} /16={n16}")
+    assert n16 == 4 * 16, f"/16 charge should be 64 clocks, saw {n16}"
+    await wait_done(dut, max_cycles=20000)
+    assert await spi_read(dut, 0x09) == 6

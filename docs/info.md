@@ -18,14 +18,14 @@ You can also include images in this folder and reference them in the markdown. E
 3. Wait `SETTLE` clocks. Use at least 2; the pin is synchronised by two flops.
 4. Count until the input has matched the trip level for `TRIP_N` clocks in a row, or until `TIMEOUT`.
 
-`CHARGE`, `SETTLE`, and `TIMEOUT` are 8-bit (0 is treated as 1). Full scale is 255 clocks: 25.6 µs at 10 MHz. Clock slower if a dark pad never trips inside that window. Repeats are clamped to 1/2/4/8; `COUNT_A` / `COUNT_B` are the right-shift average of those samples.
+`CHARGE`, `SETTLE`, and `TIMEOUT` are 8-bit (0 is treated as 1). They, and the decay count, advance on a prescaled tick from `0x10[1:0]`. `0` is /1 (reset value), `1` is /16, `2` is /256, `3` is /1024. At 10 MHz a full-scale count of 255 is 25.5 µs, 408 µs, 6.528 ms, or 26.112 ms. SPI still runs on `clk`. Repeats are clamped to 1/2/4/8; `COUNT_A` / `COUNT_B` are the right-shift average of those samples.
 
 Two pins (`uio[6]` = A, `uio[7]` = B). Modes: `0` A, `1` B, `2` A then B, `3` signed A−B, `5` interleave (same sequence as repeated mode 2). Mode `4` is reserved: the ratio divider is not fitted, and a mode-4 run measures A only. `EN_A` / `EN_B` skip a pin. If nothing is enabled, the run writes zeros and leaves min/max alone.
 
 | Addr | R/W | Name |
 |------|-----|------|
 | `0x00` | R | ID `0xE1` |
-| `0x01` | R | VERSION `0x03` |
+| `0x01` | R | VERSION `0x04` |
 | `0x02` | R/W | bit0 start, bit1 continuous, bit2 abort (readback is bit1) |
 | `0x03` | R/W | MODE[2:0], EN_A bit3, EN_B bit4, CHARGE_HIGH bit6 |
 | `0x04` | R/W | CHARGE |
@@ -40,6 +40,7 @@ Two pins (`uio[6]` = A, `uio[7]` = B). Modes: `0` A, `1` B, `2` A then B, `3` si
 | `0x0D` | R | STICKY_MIN |
 | `0x0E` | R | STICKY_MAX |
 | `0x0F` | W | bit0 clear timeout sticky and min/max |
+| `0x10` | R/W | PRE[1:0]: 0=/1, 1=/16, 2=/256, 3=/1024 |
 
 RESULT is captured when DONE rises: A, B, or the signed difference. RESULT_S is always the signed difference of the two averages. Sticky min/max track RESULT, signed in mode 3 and unsigned otherwise. Clear them when changing mode. A CTRL write always stores CONTINUOUS from bit1. Abort releases the pad and does not set DONE.
 
@@ -55,7 +56,7 @@ Sense has to use bidirectional pins. `uio[6]` is SENSE_A and `uio[7]` is SENSE_B
 
 If a pull or a neighbour net still fights the measurement, lift or cut that path, or wire a foil electrode to the sense pad. Write down what you cut.
 
-The die is 346.64 µm by 160.72 µm (one tile). Logic cells fill 67% of the core. With filler the flow reports 85%. Run it at 10 MHz (100 ns). A 20 ns constraint missed setup at ss/125 C by 10.7 ns, so this is not a 50 MHz part. A full-scale 8-bit count is 255 clocks, 25.6 µs.
+The die is 346.64 µm by 160.72 µm (one tile). Logic cells fill 67% of the core. With filler the flow reports 85%. Run it at 10 MHz. Timing is signed off at 100 ns. A 20 ns constraint missed setup at ss/125 °C by 10.7 ns, so do not clock it at 50 MHz. With PRE=0 a full-scale count is 25.5 µs. PRE=3 stretches that to 26.112 ms.
 
 The eye on the die is decorative Metal4, not a photodiode. An arrow in the same metal points north at the SENSE_A and SENSE_B pins. The light the circuit sees is the pad ESD junction, not a device drawn in the core. Power stripes and routes cut gaps of at least 1 µm through the artwork.
 
