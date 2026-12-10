@@ -13,7 +13,7 @@ Top module: `tt_um_eye_spi`
 3. Count clocks until the CMOS input trips (or timeout).
 4. More photocurrent → faster decay → **smaller** count (with charge-high).
 
-Two pads (`SENSE_A` / `SENSE_B`) support single-ended, A-then-B, differential subtract, fixed-point ratio, and interleaved modes. “Gain/bias” here means **digital** knobs (charge/settle/timeout, trip persistence, repeats/averaging) — not an analog PGA.
+Two pads (`SENSE_A` / `SENSE_B`) support A only, B only, A then B, and A−B. Charge and timeout are **8-bit**. Settle is a fixed 2 clocks. Full scale is 255 clocks (25.6 µs at 10 MHz); clock slower if the pad decays slower than that. “Gain” here means those digital timings, not an analog PGA.
 
 ## Pin map
 
@@ -44,23 +44,19 @@ If a pull or neighbour still fights the measurement: **physical-mod fallback** �
 | Addr | R/W | Name |
 |------|-----|------|
 | `0x00` | R | ID (`0xE1`) |
-| `0x01` | R | VERSION (`0x01`) |
-| `0x02` | R/W | CTRL: bit0 start, bit1 continuous, bit2 abort |
-| `0x03` | R/W | MODE[2:0], EN_A, EN_B, CHARGE_HIGH |
-| `0x04`–`0x05` | R/W | CHARGE cycles `[15:0]` |
-| `0x06`–`0x07` | R/W | SETTLE cycles |
-| `0x08`–`0x09` | R/W | TIMEOUT cycles |
-| `0x0A` | R/W | REPEATS[3:0] (clamped 1/2/4/8), TRIP_N[7:4] |
-| `0x0B` | R | STATUS: busy, done, timeout_sticky, sticky_valid |
-| `0x0C`–`0x0D` | R | COUNT_A |
-| `0x0E`–`0x0F` | R | COUNT_B |
-| `0x10`–`0x11` | R | RESULT |
-| `0x12`–`0x13` | R | RESULT_S (signed diff) |
-| `0x14`–`0x17` | R | sticky min / max |
-| `0x18`–`0x1B` | R | AVG_A / AVG_B |
-| `0x1C` | W | bit0 clear sticky + timeout flag |
+| `0x01` | R | VERSION (`0x02`) |
+| `0x02` | W | CTRL: bit0 start, bit1 clear timeout sticky |
+| `0x03` | R/W | MODE[1:0], CHARGE_HIGH (bit2) |
+| `0x04` | R/W | CHARGE cycles (8-bit; `0` means 1) |
+| `0x05` | R/W | TIMEOUT cycles (8-bit; `0` means 1) |
+| `0x06` | R | STATUS: bit0 busy, bit1 done, bit2 timeout_sticky |
+| `0x07` | R | COUNT_A |
+| `0x08` | R | COUNT_B |
+| `0x09` | R | RESULT |
 
-Modes: `0` A only, `1` B only, `2` A then B, `3` diff subtract, `4` diff ratio (`A<<8 / B`), `5` interleaved.
+Modes: `0` A only, `1` B only, `2` A then B (RESULT = A), `3` diff (RESULT = A−B, 8-bit two's complement). Settle is 2 clocks. A zero CHARGE or TIMEOUT is treated as 1.
+
+Write CHARGE, TIMEOUT, and MODE while idle. RESULT in diff mode wraps; read COUNT_A and COUNT_B if you need the full difference.
 
 `clock_hz` in `info.yaml` is **10_000_000** (demoboard docs). Hardening still uses `src/config.json` (`CLOCK_PERIOD` 20 ns).
 
@@ -88,7 +84,9 @@ make -B SIM=icarus
 
 ## Status
 
-**Implemented:** dual-sense FSM, SPI register file, async `rst_n` hygiene, cocotb coverage (reset, SPI R/W, charge→HiZ with forced pins, timeout sticky, differential subtract).
+**Implemented:** dual-sense charge→Hi-Z FSM (A, B, A-then-B, A−B), 8-bit charge/timeout, SPI, async `rst_n`, cocotb (reset, SPI R/W, charge→Hi-Z, timeout sticky, differential subtract).
+
+Cut so a 1×1 tile can place: ratio divider, repeat/average, sticky min/max, continuous/abort, per-pin enables, programmable settle and trip count. Counters are 8 bits.
 
 **TODO:**
 
