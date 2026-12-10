@@ -28,7 +28,7 @@ jobs:
 
       - name: Render stamped GDS
         shell: bash
-        run: ./tt/tt_tool.py --create-png $TT_ARGS || echo "WARNING: PNG render failed"
+        run: './tt/tt_tool.py --create-png $TT_ARGS || echo PNG render failed'
 
       - name: Upload stamped submission
         uses: actions/upload-artifact@v7
