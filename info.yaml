@@ -18,7 +18,7 @@ project:
 
 # Sense is on uio: only those pins have OE, so only they can Hi-Z.
 # ui DIP pulls are 1k. uo drives the 7-seg. SPI is ui[0:2]. Leave the DIP off.
-# RP2040 uio bits 6-7 stay inputs. If a pull holds the pad, lift that net or wire foil to it.
+# The board MCU pins on uio[6] and uio[7] need the pull and the input buffer off. If the pad is still held, lift that net.
 pinout:
   # Inputs
   ui[0]: "SPI CS_n"

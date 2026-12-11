@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Metal4 artwork for the approved eye sketch.
+"""Metal4 artwork for the eye.
 
 Layer 46 only. Same figure as gds/eye_sketch.png: arched brow, almond,
 square pupil with the upper-right corner filled, three lash ticks, and an
-arrow pointing north at uio[6] and uio[7]. Polygons are cut back from
-routed Metal4 so the gap stays at least 1 um. merge_eye.py copies them
-into the top cell after routing.
+arrow pointing north at uio[6] and uio[7]. merge_eye.py clips it against
+the Metal4 of each routed build and copies it into the top cell, so the
+gap to routed metal is at least 1.5 um whatever the router did.
+
+gds/eye_art.gds and gds/eye_metal4.png are the result for one build and
+are not read by the flow.
 """
 
 import os
@@ -15,9 +18,7 @@ import gdstk
 LAYER_M4 = (46, 0)
 ORIGIN = (0.0, 0.0)
 
-# M4.2a is 0.28 um, M4.2b is 0.3 um. Cut further so the real gap stays >= 1 um.
-CLEARANCE_UM = 1.6
-MIN_WIDTH_UM = 1.0
+# M4.2a is 0.28 um and M4.2b is 0.3 um. clip_to_metal keeps 1.5 um.
 MIN_AREA_UM2 = 0.2
 
 DIE_W = 346.64

@@ -24,7 +24,7 @@ The eye on the die is decorative Metal4, not a photodiode. The arrow points at t
 | Pin | Function |
 |-----|----------|
 | `ui[0]` | SPI `CS_n` |
-| `ui[1]` | SPI `SCK` (keep ≤ clk/4) |
+| `ui[1]` | SPI `SCK` (keep ≤ clk/10) |
 | `ui[2]` | SPI `MOSI` |
 | `uo[0]` | SPI `MISO` |
 | `uo[1]` | `BUSY` |
@@ -33,7 +33,7 @@ The eye on the die is decorative Metal4, not a photodiode. The arrow points at t
 | `uio[6]` | `SENSE_A` (bidir; driven only while charging) |
 | `uio[7]` | `SENSE_B` (bidir; driven only while charging) |
 
-SPI framing is Mode 0, 16 bits: `{R/W, addr[6:0], data[7:0]}`, with R/W=1 for write and R/W=0 for read.
+SPI framing is Mode 0, 16 bits: `{R/W, addr[6:0], data[7:0]}`, with R/W=1 for write and R/W=0 for read. MISO changes 2 to 3 `clk` periods after the falling SCK edge, so a read needs SCK at `clk`/10 or slower (1 MHz at 10 MHz). A write works up to `clk`/4.
 
 Charge then Hi-Z needs a bidirectional pad (`uio_*` and `uio_oe`). `ui` and `uo` cannot Hi-Z. On the demoboard, `uo[0:7]` drive the 7-segment and `ui` is often on a DIP or a button, so the sense pins are `uio[6]` and `uio[7]`. SPI is `ui[0:2]`. MISO and status are `uo[0:3]`.
 
@@ -91,8 +91,8 @@ make -B SIM=icarus
 
 ## Bring-up
 
-- Confirm `uio[6]` and `uio[7]` are quiet. Add foil if the pad current is too small. Lift or cut the net if a pull holds the pad.
-- CHARGE / SETTLE / TIMEOUT defaults may need a change after the first light measurement.
+- The demo board microcontroller is on the `uio[6]` and `uio[7]` nets (RP2350 GPIO31 and GPIO32 on board v3), and its stock firmware turns the pull-down on. Turn off the pull and the input buffer on those two pins: write `0x80` to `0x40038080` and `0x40038084`. Lift or cut the net if the pad is still held.
+- Start at `0x10` = 3 and `TIMEOUT` = 255, and try both `CHARGE_HIGH` settings. The reset values (/1, `TIMEOUT` 64) cover 6.4 µs, which is too short for light.
 
 ## License
 

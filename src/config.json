@@ -12,7 +12,7 @@
   "//": "Here are some of the variables you may want to change:",
 
   "//": "PL_TARGET_DENSITY_PCT must sit above cell utilization or GPL reports overflow.",
-  "//": "Sensor logic is about 61% of the core. 70 leaves routing space.",
+  "//": "Logic is about 64% of the core at floorplan and 72% after buffering, so the placer raises 70 to 72.",
   "PL_TARGET_DENSITY_PCT": 70,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",

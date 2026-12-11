@@ -5,7 +5,7 @@
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, RisingEdge
+from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 CS = 0
 SCK = 1
@@ -196,6 +196,43 @@ async def test_spi_id_rw(dut):
     assert await spi_read(dut, 0x03) == MODE_DIFF
     assert await spi_read(dut, 0x07) == 0x24
     assert await spi_read(dut, 0x02) == 0x02
+
+
+async def spi_xfer_mode0(dut, rw: int, addr: int, data: int, half_ns: int) -> int:
+    """Mode 0 master, 50% duty. MOSI changes on the falling edge, MISO is sampled on the rising edge."""
+    frame = ((rw & 1) << 15) | ((addr & 0x7F) << 8) | (data & 0xFF)
+    ui = int(dut.ui_in.value) & ~0x07
+    dut.ui_in.value = _set_bit(ui, MOSI, (frame >> 15) & 1)  # CS low, SCK low
+    await Timer(half_ns, unit="ns")
+    rx = 0
+    for i in range(15, -1, -1):
+        dut.ui_in.value = _set_bit(int(dut.ui_in.value), SCK, 1)
+        if i < 8:
+            rx = (rx << 1) | (int(dut.uo_out.value) & 1)
+        await Timer(half_ns, unit="ns")
+        ui = _set_bit(int(dut.ui_in.value), SCK, 0)
+        if i > 0:
+            ui = _set_bit(ui, MOSI, (frame >> (i - 1)) & 1)
+        dut.ui_in.value = ui
+        await Timer(half_ns, unit="ns")
+    dut.ui_in.value = _set_bit(int(dut.ui_in.value), CS, 1)
+    await Timer(4 * half_ns, unit="ns")
+    return rx
+
+
+@cocotb.test()
+async def test_spi_read_at_clk_div_10(dut):
+    """A master that samples MISO on the rising edge reads correctly at SCK = clk/10."""
+    start_clock(dut)
+    await reset_dut(dut)
+
+    for phase_ns in (7, 33, 61, 89):
+        await RisingEdge(dut.clk)
+        await Timer(phase_ns, unit="ns")
+        value = 0xA5 ^ phase_ns
+        await spi_xfer_mode0(dut, 1, 0x04, value, 500)
+        assert await spi_xfer_mode0(dut, 0, 0x04, 0, 500) == value
+        assert await spi_xfer_mode0(dut, 0, 0x00, 0, 500) == 0xE1
 
 
 @cocotb.test()
