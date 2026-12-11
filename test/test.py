@@ -339,7 +339,7 @@ async def test_differential_and_signed(dut):
 
 @cocotb.test()
 async def test_ab_and_interleave(dut):
-    """A-then-B and interleave both publish A and B. Mode 4 does not measure B."""
+    """A-then-B and interleave both store A and B. Mode 4 does not measure B."""
     start_clock(dut)
     await reset_dut(dut)
     drive_sense(dut, a=0, b=1)
@@ -358,8 +358,7 @@ async def test_ab_and_interleave(dut):
     assert await spi_read(dut, 0x09) == 0
     assert await spi_read(dut, 0x0A) == 15
 
-    # Mode 4 is unimplemented: it measures A only, so B's OE never rises
-    # and COUNT_B is cleared.
+    # Mode 4 measures A only. B's OE stays low and COUNT_B is 0.
     await program(dut, CHG | EN_B | EN_A | 4, charge=4, settle=2, timeout=15, rep_trip=0x11)
     saw_b = False
 
@@ -390,7 +389,7 @@ async def test_mode_b_and_charge_low(dut):
     await program(dut, MODE_B, charge=4, settle=2, timeout=30, rep_trip=0x11)
     mon = cocotb.start_soon(oe_high_clocks(dut, SENSE_B))
     await spi_write(dut, 0x02, 0x01)
-    # While OE might already be done by the time we look, the monitor started first.
+    # OE monitor is started before the SPI write.
     n = await mon
     assert n == 4
     await wait_done(dut)
@@ -590,7 +589,7 @@ async def test_prescale_256_and_1024(dut):
 
 @cocotb.test()
 async def test_prescale_settle_and_timeout(dut):
-    """Settle and the decay count stretch with /16, not just the charge pulse."""
+    """At /16, settle and the decay count stretch by 16 as well as the charge pulse."""
     start_clock(dut)
     await reset_dut(dut)
     drive_sense(dut, a=1, b=1)
@@ -700,7 +699,7 @@ async def test_count_saturates_at_timeout(dut):
 
 @cocotb.test()
 async def test_diff_clamps(dut):
-    """Differences outside -128..127 clamp. 128 and 129 are the two edges that wrap would get wrong."""
+    """Clamp outside -128..127. +128 and -129 are the wrap edges."""
     start_clock(dut)
     await reset_dut(dut)
 

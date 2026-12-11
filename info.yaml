@@ -3,7 +3,7 @@ project:
   title:        "Eye SPI pad photocurrent sensor"
   author:       "xieliwei"
   discord:      ""
-  description:  "1x1 dual-pad charge-HiZ light sensor, SPI timing and average knobs"
+  description:  "1x1 dual-pad charge-HiZ light sensor over SPI"
   language:     "Verilog"
   # Demoboard clock. LibreLane CLOCK_PERIOD in src/config.json is 100 ns.
   clock_hz:     10000000
@@ -16,9 +16,9 @@ project:
     - "project.v"
     - "spi_slave_rw.v"
 
-# Sense must be on uio (only pins with OE → true Hi-Z). ui has DIP 1k pulls; uo has 7-seg LED loads.
-# SPI on ui[0:2]. Leave DIP OFF. Keep RP uio_oe_pico bits 6-7 as inputs (MCU Hi-Z).
-# Physical-mod fallback if a pull still fights photocurrent: lift/cut that net or wire foil electrode.
+# Sense is on uio: only those pins have OE, so only they can Hi-Z.
+# ui DIP pulls are 1k. uo drives the 7-seg. SPI is ui[0:2]. Leave the DIP off.
+# RP2040 uio bits 6-7 stay inputs. If a pull holds the pad, lift that net or wire foil to it.
 pinout:
   # Inputs
   ui[0]: "SPI CS_n"

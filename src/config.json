@@ -12,7 +12,7 @@
   "//": "Here are some of the variables you may want to change:",
 
   "//": "PL_TARGET_DENSITY_PCT must sit above cell utilization or GPL reports overflow.",
-  "//": "Restored sensor logic is about 61% of the core. 70 leaves whitespace for routing.",
+  "//": "Sensor logic is about 61% of the core. 70 leaves routing space.",
   "PL_TARGET_DENSITY_PCT": 70,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",

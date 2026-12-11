@@ -2,20 +2,16 @@
  * Copyright (c) 2026 xieliwei
  * SPDX-License-Identifier: Apache-2.0
  *
- * Tiny Tapeout GF180 1x1: experimental pad/ESD photocurrent light sensor.
- * Charge → Hi-Z → count clocks until the CMOS input trips (or timeout).
- * Dual sense pins. SPI config.
+ * GF180 1x1 pad-decay timer. Charge a sense pad, Hi-Z, count until
+ * the input trips or TIMEOUT. The sensors are the pad ESD diodes. SPI config.
  *
- * Datapath is 8-bit on purpose. The 16-bit counters and 32-bit ratio
- * divider came out at ~158% and would not place on one tile.
+ * 8-bit datapath. 16-bit counters and a 32-bit ratio divider came out
+ * at ~158% and would not place on one tile.
  *
  * Pin map:
  *   ui[0]=CS_n  ui[1]=SCK  ui[2]=MOSI
  *   uo[0]=MISO  uo[1]=BUSY  uo[2]=DONE  uo[3]=TIMEOUT_STICKY
  *   uio[6]=SENSE_A  uio[7]=SENSE_B  (bidir; driven only while charging)
- *
- * “Gain” is charge / settle / timeout / trip persistence / repeats /
- * polarity / which pin. Not an analog PGA.
  *
  * Registers (all 8-bit):
  *   0x00 R  ID 0xE1
@@ -40,14 +36,13 @@
  *   0x0F W  bit0 clears timeout sticky and min/max
  *
  * Modes: 0 A, 1 B, 2 A then B, 3 signed A-B, 5 interleave.
- * Mode 4 (fixed-point ratio) is not in this build — the divider did not
- * fit beside settle/repeats/min-max with routing room left. A write of
- * mode 4 behaves as A-only. Interleave uses the same A-then-B repeat
- * sequence as mode 2 (both enables respected).
+ * Mode 4 measures A only and clears COUNT_B. The ratio divider is not
+ * in this build; it did not fit beside settle, repeats, and min/max.
+ * Interleave uses the same A-then-B sequence as mode 2 (both enables).
  * Sticky compare is signed in mode 3, unsigned otherwise.
  * The decay count stops at TIMEOUT (1..255) and does not wrap.
- * Signed A-B clamps at -128 and +127. A wider gap reads as that rail,
- * so 0-200 is -128 rather than a wrapped +56.
+ * Signed A-B clamps at -128 and +127. 0-200 reads as -128.
+ * An 8-bit wrap of that gap would be +56.
  * A CTRL write stores CONTINUOUS from bit1 even when also starting.
  */
 
@@ -319,7 +314,7 @@ module tt_um_eye_spi (
                 reps_shift <= 2'd3;
               end
             end else if (do_start && !want_a && !want_b) begin
-              // Enabled pins don't cover this mode: publish zeros and stop.
+              // No enabled pin for this mode: write zeros and finish.
               count_a  <= 8'd0;
               count_b  <= 8'd0;
               result_q <= 8'd0;

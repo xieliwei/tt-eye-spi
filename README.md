@@ -1,21 +1,21 @@
 # tt-eye-spi
 
-Tiny Tapeout GF180 **1×1** experimental light coupon: treat bond-pad / ESD diodes as crude photodiodes, measure decay time digitally, configure everything over SPI.
+GF180 1×1 light coupon. The sense elements are the bond-pad / ESD diodes. Charge a pad, release it to Hi-Z, count clocks until the input trips, and read the result over SPI.
 
 Top module: `tt_um_eye_spi`
 
-**This is experimental.** Board pulls, ESD leakage, epoxy optics, and ambient light all fight you. Expect “cover vs phone LED” demos, not a calibrated lux meter.
+This is not a lux meter. Pulls, ESD leakage, epoxy, and ambient light all change the count. The useful check is cover versus a phone LED.
 
 ## How it works
 
-1. Drive sense pad **high** (or low) for a programmable charge time.
-2. Switch the pad to **Hi-Z** (`uio_oe=0`).
-3. Wait out settle, then count prescaled ticks until the synced pin trips (or timeout).
-4. More photocurrent → faster decay → **smaller** count (with charge-high).
+1. Drive the sense pad high or low for `CHARGE` prescaled ticks.
+2. Set `uio_oe` to 0 (Hi-Z).
+3. Wait `SETTLE` ticks, then count until the synced pin has sat past the trip level for `TRIP_N` ticks, or until `TIMEOUT`.
+4. With charge-high, more photocurrent decays the pad faster and the count is smaller.
 
-Two pads (`SENSE_A` / `SENSE_B`) support A only, B only, A then B, signed A−B, and an interleaved repeat of A then B. Charge, settle, timeout, trip persistence, and the decay count share one prescaler (`0x10[1:0]`): `0` /1, `1` /16, `2` /256, `3` /1024. Default is /1, so a full-scale 8-bit count is 255 ticks, 25.5 µs at 10 MHz. /16 is 408 µs, /256 is 6.528 ms, /1024 is 26.112 ms. The count stops at TIMEOUT and does not wrap. A reading equal to TIMEOUT means the pin never tripped. SPI stays on `clk`. Repeats are clamped to 1/2/4/8 and averaged by a right shift. Trip count is how many ticks in a row the pin must sit past the threshold.
+`SENSE_A` / `SENSE_B` can run as A only, B only, A then B, signed A−B, or an interleaved A-then-B. Charge, settle, timeout, trip persistence, and the decay count share one prescaler (`0x10[1:0]`): `0` /1, `1` /16, `2` /256, `3` /1024. Default is /1, so a full-scale 8-bit count is 255 ticks, 25.5 µs at 10 MHz. /16 is 408 µs, /256 is 6.528 ms, /1024 is 26.112 ms. The count stops at TIMEOUT and does not wrap. A reading equal to TIMEOUT means the pin never tripped. SPI stays on `clk`. Repeats are clamped to 1/2/4/8 and averaged by a right shift. Trip count is how many ticks in a row the pin must sit past the threshold.
 
-The fixed-point ratio divider is not in this build. Next to settle, repeats, and min/max it used up the routing margin. A write of mode `4` measures A only and clears COUNT_B. It does not return a ratio.
+The datapath is 8-bit so the design places on one tile. The fixed-point ratio divider is not in this build. Next to settle, repeats, and min/max it used up the routing margin. A write of mode `4` measures A only and clears COUNT_B. It does not return a ratio.
 
 The eye on the die is decorative Metal4, not a photodiode. The arrow points at the sense pads.
 
@@ -33,17 +33,13 @@ The eye on the die is decorative Metal4, not a photodiode. The arrow points at t
 | `uio[6]` | `SENSE_A` (bidir; driven only while charging) |
 | `uio[7]` | `SENSE_B` (bidir; driven only while charging) |
 
-SPI framing matches a Mode-0 16-bit register access: `{R/W, addr[6:0], data[7:0]}` with **R/W=1 write**, **R/W=0 read**.
+SPI framing is Mode 0, 16 bits: `{R/W, addr[6:0], data[7:0]}`, with R/W=1 for write and R/W=0 for read.
 
-### Why these sense pins?
+Charge then Hi-Z needs a bidirectional pad (`uio_*` and `uio_oe`). `ui` and `uo` cannot Hi-Z. On the demoboard, `uo[0:7]` drive the 7-segment and `ui` is often on a DIP or a button, so the sense pins are `uio[6]` and `uio[7]`. SPI is `ui[0:2]`. MISO and status are `uo[0:3]`.
 
-Charge→Hi-Z needs **bidirectional** pads (`uio_*` + `uio_oe`). Dedicated `ui`/`uo` cannot Hi-Z.
+If a pull or a neighbour net holds the pad, lift or cut that path, or wire the pad to a foil electrode on a net nothing else drives.
 
-On the demoboard, `uo[0:7]` drive the 7-segment and `ui` often sits on DIP or button paths. `uio[6]` and `uio[7]` stay off those loads. SPI is on `ui[0:2]`, with MISO and status on `uo[0:3]`.
-
-If a pull or neighbour still fights the measurement: **physical-mod fallback** — lift/cut the offending demoboard path or wire the pad to a foil electrode on a quiet net. Document what you cut.
-
-## Register map (summary)
+## Register map
 
 | Addr | R/W | Name |
 |------|-----|------|
@@ -65,9 +61,9 @@ If a pull or neighbour still fights the measurement: **physical-mod fallback** �
 | `0x0F` | W | bit0 clears timeout sticky and min/max |
 | `0x10` | R/W | PRE[1:0]. `0` /1, `1` /16, `2` /256, `3` /1024. Reset is /1 |
 
-Modes: `0` A, `1` B, `2` A then B (RESULT = A), `3` signed A−B, `5` interleave (same A-then-B sequence as mode 2, both enables respected). Mode `4` is reserved and measures A only. A disabled pin is skipped; if the mode has nothing left to measure, the run publishes zeros and does not move min/max.
+Modes: `0` A, `1` B, `2` A then B (RESULT = A), `3` signed A−B, `5` interleave (same A-then-B sequence as mode 2, both enables respected). Mode `4` is reserved and measures A only. A disabled pin is skipped; if the mode has nothing left to measure, the run writes zeros and does not move min/max.
 
-Every write to CTRL stores CONTINUOUS from bit1, including a start or abort. Abort wins over start in the same byte and releases the pad. Sticky compare is signed in mode 3 and unsigned otherwise — clear it when you change mode. Write the timing registers while idle. Diff-mode RESULT and RESULT_S clamp at -128 and +127. COUNT_A and COUNT_B still hold the magnitudes, so a 200-count gap reads as the rail. On a timeout the count equals the TIMEOUT register.
+Every write to CTRL stores CONTINUOUS from bit1, including a start or abort. Abort wins over start in the same byte and releases the pad. Sticky compare is signed in mode 3 and unsigned otherwise. Clear it when you change mode. Write the timing registers while idle. Diff-mode RESULT and RESULT_S clamp at -128 and +127. COUNT_A and COUNT_B still hold the magnitudes, so a 200-count gap reads as the rail. On a timeout the count equals the TIMEOUT register.
 
 `clock_hz` in `info.yaml` is 10000000. `src/config.json` sets `CLOCK_PERIOD` to 100 ns. On that build, setup slack at ss/125 °C, 3.0 V is 59.2 ns and hold slack at ff/−40 °C, 3.6 V is 0.20 ns.
 
@@ -78,7 +74,7 @@ Every write to CTRL stores CONTINUOUS from bit1, including a start or abort. Abo
 | `src/project.v` | Sensor FSM + registers (`tt_um_eye_spi`) |
 | `src/spi_slave_rw.v` | SPI Mode 0 R/W slave |
 | `info.yaml` | TT metadata / pinout |
-| `docs/info.md` | Datasheet stub |
+| `docs/info.md` | Datasheet |
 | `test/` | cocotb RTL tests |
 
 Based on [TinyTapeout/ttgf-verilog-template](https://github.com/TinyTapeout/ttgf-verilog-template).
@@ -93,16 +89,10 @@ pip install -r requirements.txt
 make -B SIM=icarus
 ```
 
-## Status
+## Bring-up
 
-**Implemented:** dual-sense charge→Hi-Z, programmable settle/charge/timeout, trip persistence, 1/2/4/8 repeats with a shift average, modes A / B / A-then-B / clamped signed subtract / interleave, sticky min/max, continuous and abort, per-pin enables, charge polarity, prescaler, async `rst_n`. Counters stay 8-bit so one tile can place.
-
-Left out: the ratio divider (`(A<<4)/B`). Next to the other knobs it didn't leave routing room. Mode 4 reads back, measures A only, and clears COUNT_B.
-
-**TODO:**
-
-- Silicon / demoboard bring-up: confirm quiet pins; foil electrode if pad photocurrent is too weak; physical-mod if pulls win.
-- Optional: tune default CHARGE/SETTLE/TIMEOUT after first light.
+- Confirm `uio[6]` and `uio[7]` are quiet. Add foil if the pad current is too small. Lift or cut the net if a pull holds the pad.
+- CHARGE / SETTLE / TIMEOUT defaults may need a change after the first light measurement.
 
 ## License
 
