@@ -74,7 +74,8 @@ Every write to CTRL stores CONTINUOUS from bit1, including a start or abort. Abo
 | `src/project.v` | Sensor FSM + registers (`tt_um_eye_spi`) |
 | `src/spi_slave_rw.v` | SPI Mode 0 R/W slave |
 | `info.yaml` | TT metadata / pinout |
-| `docs/info.md` | Datasheet |
+| `docs/info.md` | Datasheet source |
+| `docs/datasheet.pdf` | Datasheet PDF |
 | `test/` | cocotb RTL tests |
 
 Based on [TinyTapeout/ttgf-verilog-template](https://github.com/TinyTapeout/ttgf-verilog-template).
